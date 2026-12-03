@@ -28,6 +28,8 @@ interface SidebarProps {
   onOpenChangePassword?: () => void;
   isMobileOpen?: boolean;
   onCloseMobile?: () => void;
+  isDesktopExpanded?: boolean;
+  onDesktopExpandedChange?: (expanded: boolean) => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -39,8 +41,39 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenChangePassword,
   isMobileOpen = false,
   onCloseMobile,
+  isDesktopExpanded = false,
+  onDesktopExpandedChange,
 }) => {
   const roleName = currentUser?.role === 'superadmin' ? 'Super Admin' : currentUser ? 'Mitra' : 'Peserta';
+
+  React.useEffect(() => {
+    if (!isMobileOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onCloseMobile?.();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isMobileOpen, onCloseMobile]);
+
+  const handleDesktopPointerEnter = () => {
+    if (window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) {
+      onDesktopExpandedChange?.(true);
+    }
+  };
+
+  const handleDesktopPointerLeave = () => {
+    if (window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) {
+      onDesktopExpandedChange?.(false);
+    }
+  };
+
+  const expanded = isDesktopExpanded;
+
 
   const handleItemClick = (action: () => void) => {
     action();
@@ -57,19 +90,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const navItemClass = (isActive: boolean) =>
-    `w-full flex items-center justify-center group-hover:justify-start gap-3 px-0 group-hover:px-4 py-2.5 rounded-xl text-[13px] transition-all text-left cursor-pointer ${
+    `w-full flex items-center gap-3 ${expanded ? 'px-4 justify-start' : 'px-2 justify-center'} py-2.5 rounded-xl text-[13px] transition-all text-left cursor-pointer min-h-11 ${
       isActive
         ? 'bg-[#e0f2fe] text-[#0369a1] font-bold shadow-xs'
         : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100 font-medium'
     }`;
 
   const renderContent = (isMobile = false) => (
-    <div className="flex flex-col justify-between h-full bg-white select-none">
+    <div data-expanded={(isMobile || isDesktopExpanded) ? "true" : "false"} className="group flex flex-col justify-between h-full min-h-0 w-full min-w-0 bg-white select-none">
       {/* Top Brand & Profiles */}
-      <div className="overflow-y-auto pr-1">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
         {/* Brand Header matching the image */}
-        <div className="flex items-center justify-center group-hover:justify-between gap-2.5 px-3 py-4 mb-3 border-b border-slate-200">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div className={`flex items-center ${expanded ? "justify-between gap-2.5 px-3" : "justify-center px-1"} py-3 sm:py-4 mb-2 border-b border-slate-200 min-h-[64px]`}>
+          <div className={`flex items-center ${expanded ? "gap-2.5" : "justify-center"} min-w-0`}>
             {appSettings?.logo ? (
               <img
                 src={appSettings.logo}
@@ -79,7 +112,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             ) : (
               <QuranEmblemLogo size="sm" />
             )}
-            <div className="flex flex-col min-w-0 sidebar-brand-text opacity-0 w-0 overflow-hidden whitespace-nowrap group-hover:opacity-100 group-hover:w-auto">
+            <div className={`flex flex-col min-w-0 ${expanded ? "" : "md:hidden"}`}>
               <span className="text-[13.5px] font-bold text-slate-900 tracking-tight leading-tight truncate">
                 {appSettings?.applicationName || "Event For Disability to Qur'an"}
               </span>
@@ -89,6 +122,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </span>
             </div>
           </div>
+
+          {/* Desktop touch/tablet toggle; mouse users can also hover the sidebar. */}
+          {!isMobile && onDesktopExpandedChange && (
+            <button
+              type="button"
+              onClick={() => onDesktopExpandedChange(!isDesktopExpanded)}
+              className="hidden md:inline-flex items-center justify-center w-9 h-9 rounded-lg text-slate-500 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+              aria-label={isDesktopExpanded ? "Kecilkan sidebar" : "Perbesar sidebar"}
+              aria-expanded={isDesktopExpanded}
+              title={isDesktopExpanded ? "Kecilkan sidebar" : "Perbesar sidebar"}
+            >
+              <Icon name={isDesktopExpanded ? "chevron-left" : "chevron-right"} className="text-[18px]" />
+            </button>
+          )}
 
           {/* Mobile Close Button */}
           {isMobile && onCloseMobile && (
@@ -103,14 +150,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* Nav Items - Pure Text Only (No Icons) */}
-        <nav className="space-y-1 px-1.5">
+        <nav className="space-y-1 px-1.5 pb-3">
           {/* Dashboard Utama */}
           {currentUser && (
             <button
               onClick={() => handleItemClick(() => onNavigate(currentUser.role === 'superadmin' ? 'superadmin' : 'mitra'))}
               className={navItemClass(isItemActive('dashboard'))}
             >
-              <Icon name="home" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Dashboard Utama</span>
+              <Icon name="home" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Dashboard Utama</span>
             </button>
           )}
 
@@ -120,13 +167,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => handleItemClick(() => onNavigate('settings'))}
               className={navItemClass(isItemActive('settings'))}
             >
-              <Icon name="settings" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Application Setting</span>
+              <Icon name="settings" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Application Setting</span>
             </button>
           )}
 
           {/* KATALOG & PETA Group */}
           <div className="pt-3 pb-1">
-            <span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto  text-[10px] font-bold text-slate-400 uppercase tracking-wider px-3">
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-3 group-data-[expanded=false]:hidden">
               Katalog & Peta
             </span>
           </div>
@@ -136,7 +183,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={() => handleItemClick(() => onNavigate('events'))}
             className={navItemClass(isItemActive('events'))}
           >
-            <Icon name="calendar" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Event Pelatihan</span>
+            <Icon name="calendar" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Event Pelatihan</span>
           </button>
 
           {/* Peta Mitra & Yayasan */}
@@ -153,12 +200,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
             })}
             className={navItemClass(isItemActive('map'))}
           >
-            <Icon name="map-pin" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Peta Mitra & Yayasan</span>
+            <Icon name="map-pin" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Peta Mitra & Yayasan</span>
           </button>
 
           {/* KELOLA & MASTER Group */}
           <div className="pt-3 pb-1">
-            <span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto  text-[10px] font-bold text-slate-400 uppercase tracking-wider px-3">
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-3 group-data-[expanded=false]:hidden">
               Kelola & Master
             </span>
           </div>
@@ -166,7 +213,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {/* Persetujuan Pengajuan (Super Admin only) */}
           {currentUser?.role === 'superadmin' && (
             <button onClick={() => handleItemClick(() => onNavigate('approvals'))} className={navItemClass(isItemActive('approvals'))}>
-              <Icon name="check-circle" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Persetujuan Pengajuan</span>
+              <Icon name="check-circle" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Persetujuan Pengajuan</span>
             </button>
           )}
 
@@ -176,7 +223,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => handleItemClick(() => onNavigate('manage_events'))}
               className={navItemClass(isItemActive('manage_events'))}
             >
-              <Icon name="briefcase" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Kelola Event</span>
+              <Icon name="briefcase" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Kelola Event</span>
             </button>
           )}
 
@@ -186,14 +233,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => handleItemClick(() => onNavigate('manage_tpq'))}
               className={navItemClass(isItemActive('manage_tpq'))}
             >
-              <Icon name="book-open" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Kelola Pendidikan</span>
+              <Icon name="book-open" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Kelola Pendidikan</span>
             </button>
           )}
 
           {/* Manajemen Artikel (Super Admin only) */}
           {currentUser && currentUser.role === 'superadmin' && (
             <button onClick={() => handleItemClick(() => onNavigate('articles'))} className={navItemClass(isItemActive('articles'))}>
-              <Icon name="file-text" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Manajemen Artikel</span>
+              <Icon name="file-text" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Manajemen Artikel</span>
             </button>
           )}
 
@@ -203,7 +250,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => handleItemClick(() => onNavigate('bank_soal'))}
               className={navItemClass(isItemActive('bank_soal'))}
             >
-              <Icon name="edit" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Bank Soal</span>
+              <Icon name="edit" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Bank Soal</span>
             </button>
           )}
 
@@ -212,7 +259,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={() => handleItemClick(() => onNavigate('kosakata'))}
             className={navItemClass(isItemActive('kosakata'))}
           >
-            <Icon name="book" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Kosakata Isyarat Keislaman</span>
+            <Icon name="book" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Kosakata Isyarat Keislaman</span>
           </button>
 
           {/* Data Peserta (Super Admin: semua peserta; Mitra: hanya peserta event/program miliknya) */}
@@ -221,7 +268,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => handleItemClick(() => onNavigate('participants'))}
               className={navItemClass(isItemActive('participants'))}
             >
-              <Icon name="users" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Data Peserta</span>
+              <Icon name="users" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Data Peserta</span>
             </button>
           )}
 
@@ -231,7 +278,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => handleItemClick(() => onNavigate('disabilities'))}
               className={navItemClass(isItemActive('disabilities'))}
             >
-              <Icon name="heart" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Kelola Disabilitas</span>
+              <Icon name="heart" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Kelola Disabilitas</span>
             </button>
           )}
 
@@ -241,7 +288,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => handleItemClick(() => onNavigate('users'))}
               className={navItemClass(isItemActive('users'))}
             >
-              <Icon name="user" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Manajemen Pengguna</span>
+              <Icon name="user" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Manajemen Pengguna</span>
             </button>
           )}
 
@@ -251,7 +298,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => handleItemClick(() => onNavigate('reports'))}
               className={navItemClass(isItemActive('reports'))}
             >
-              <Icon name="bar-chart" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Laporan & Statistik</span>
+              <Icon name="bar-chart" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Laporan & Statistik</span>
             </button>
           )}
 
@@ -261,7 +308,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => handleItemClick(onOpenChangePassword)}
               className="w-full flex items-center px-4 py-2.5 rounded-xl text-[13px] font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-all text-left cursor-pointer"
             >
-              <Icon name="lock" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Ganti Password</span>
+              <Icon name="lock" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Ganti Password</span>
             </button>
           )}
 
@@ -271,17 +318,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => handleItemClick(onOpenLogs)}
               className="w-full flex items-center px-4 py-2.5 rounded-xl text-[13px] font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-all text-left cursor-pointer"
             >
-              <Icon name="activity" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Logs Sistem</span>
+              <Icon name="activity" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Logs Sistem</span>
             </button>
           )}
         </nav>
       </div>
 
       {/* Footer Side Nav */}
-      <div className="border-t border-slate-200 p-3 shrink-0">
-        <div className="px-1 group-hover:px-3.5 py-2.5 flex items-center justify-center group-hover:justify-between text-slate-600 bg-slate-50 rounded-xl border border-slate-200/80">
-          <span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto  text-[12px] font-semibold text-slate-700">Logo Sistem</span>
-          <span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto  text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 font-bold text-emerald-800">
+      <div className="border-t border-slate-200 p-3 shrink-0 group-data-[expanded=false]:hidden">
+        <div className="px-3.5 py-2.5 flex items-center justify-between text-slate-600 bg-slate-50 rounded-xl border border-slate-200/80">
+          <span className="text-[12px] font-semibold text-slate-700">Logo Sistem</span>
+          <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 font-bold text-emerald-800">
             Aktif
           </span>
         </div>
@@ -292,21 +339,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
   return (
     <>
       {/* Desktop Sidebar */}
-      <aside className="group peer fixed top-0 left-0 h-screen w-16 hover:w-64 focus-within:w-64 z-50 bg-white border-r border-slate-200 flex flex-col justify-between hidden md:flex shadow-xs overflow-hidden transition-[width] duration-300 ease-in-out">
+      <aside
+        onMouseEnter={handleDesktopPointerEnter}
+        onMouseLeave={handleDesktopPointerLeave}
+        className={`peer fixed inset-y-0 left-0 z-40 hidden md:flex flex-col bg-white border-r border-slate-200 shadow-sm overflow-hidden transition-[width] duration-200 ease-out ${
+          isDesktopExpanded ? 'w-64' : 'w-16'
+        }`}
+        aria-label="Navigasi utama"
+      >
         {renderContent(false)}
       </aside>
 
       {/* Mobile Slide-over Drawer */}
       {isMobileOpen && (
-        <div className="fixed inset-0 z-50 md:hidden flex">
+        <div className="fixed inset-0 z-[60] md:hidden flex" role="presentation">
           {/* Backdrop */}
-          <div
-            className="fixed inset-0 bg-slate-950/50 backdrop-blur-xs transition-opacity animate-in fade-in duration-200"
+          <button
+            type="button"
+            className="fixed inset-0 bg-slate-950/50 backdrop-blur-[2px] transition-opacity animate-in fade-in duration-200"
             onClick={onCloseMobile}
-            aria-label="Tutup Overlay"
+            aria-label="Tutup menu navigasi"
           />
           {/* Drawer Box */}
-          <aside className="group relative z-10 h-screen w-72 max-w-[85vw] bg-white border-r border-slate-200 flex flex-col justify-between shadow-2xl animate-in slide-in-from-left duration-200">
+          <aside role="dialog" aria-modal="true" aria-label="Menu navigasi" className="relative z-10 h-screen h-dvh w-[min(18rem,88vw)] max-w-full bg-white border-r border-slate-200 flex flex-col justify-between shadow-2xl animate-in slide-in-from-left duration-200 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
             {renderContent(true)}
           </aside>
         </div>

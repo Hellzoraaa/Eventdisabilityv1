@@ -112,6 +112,7 @@ export default function App() {
   const [systemLogs, setSystemLogs] = useState<SystemLog[]>([]);
   const [isLogsModalOpen, setIsLogsModalOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isDesktopSidebarExpanded, setIsDesktopSidebarExpanded] = useState(false);
 
   // Loading awal: true sampai data pertama selesai diambil dari API/database
   const [isInitialLoading, setIsInitialLoading] = useState(true);
@@ -689,9 +690,11 @@ export default function App() {
         onOpenChangePassword={() => setIsChangePasswordModalOpen(true)}
         isMobileOpen={isMobileMenuOpen}
         onCloseMobile={() => setIsMobileMenuOpen(false)}
+        isDesktopExpanded={isDesktopSidebarExpanded}
+        onDesktopExpandedChange={setIsDesktopSidebarExpanded}
       />
 
-      <div className="md:ml-16 peer-hover:md:ml-64 transition-[margin] duration-300 flex-1 flex flex-col min-w-0 h-screen h-dvh w-full overflow-hidden">
+      <div className={`flex-1 flex flex-col min-w-0 h-screen h-dvh w-full md:w-auto overflow-hidden transition-[margin] duration-200 ease-out ${isDesktopSidebarExpanded ? "md:ml-64" : "md:ml-16"}`}>
         {/* Top Navigation Bar - Always visible and docked */}
         <Header
           activeView={activeView}
