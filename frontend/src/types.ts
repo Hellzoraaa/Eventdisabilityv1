@@ -45,6 +45,9 @@ export interface SystemLog {
   module: 'profile' | 'settings' | 'events' | 'disability' | 'participants' | 'auth' | 'system' | 'support' | string;
   details: string;
   status: 'success' | 'warning' | 'info' | 'error';
+  isPermanent?: boolean | number;
+  deletedCount?: number;
+  targetLogId?: string | null;
 }
 
 export type DisabilityType =

@@ -63,6 +63,18 @@ export const LogsModal: React.FC<LogsModalProps> = ({
         return { label: 'Autentikasi', color: 'bg-rose-100 text-rose-800' };
       case 'support':
         return { label: 'Bantuan / Kontak', color: 'bg-teal-100 text-teal-800' };
+      case 'tpq':
+        return { label: 'Pendidikan TPQ', color: 'bg-lime-100 text-lime-800' };
+      case 'categories':
+        return { label: 'Kategori', color: 'bg-orange-100 text-orange-800' };
+      case 'communities':
+        return { label: 'Komunitas', color: 'bg-cyan-100 text-cyan-800' };
+      case 'articles':
+        return { label: 'Artikel', color: 'bg-fuchsia-100 text-fuchsia-800' };
+      case 'bank-soal':
+        return { label: 'Bank Soal', color: 'bg-violet-100 text-violet-800' };
+      case 'kosakata-isyarat':
+        return { label: 'Kosakata Isyarat', color: 'bg-pink-100 text-pink-800' };
       default:
         return { label: 'Sistem', color: 'bg-gray-100 text-gray-700' };
     }
@@ -97,10 +109,10 @@ export const LogsModal: React.FC<LogsModalProps> = ({
                 <Icon name="refresh" className="text-[20px]" />
               </button>
             )}
-            {onClearLogs && logs.length > 0 && (
+            {onClearLogs && logs.some(log => !Boolean(log.isPermanent)) && (
               <button
                 onClick={() => {
-                  if (confirm('Apakah Anda yakin ingin menghapus SEMUA riwayat logs aktivitas sistem? Tindakan ini tidak dapat dibatalkan.')) {
+                  if (confirm('Apakah Anda yakin ingin menghapus semua log aktivitas biasa? Riwayat siapa yang menghapus dan kapan akan tetap tersimpan permanen dan tidak dapat dihapus.')) {
                     onClearLogs();
                   }
                 }}
@@ -131,7 +143,14 @@ export const LogsModal: React.FC<LogsModalProps> = ({
               { id: 'profile', label: 'Profil' },
               { id: 'settings', label: 'Settings' },
               { id: 'events', label: 'Event' },
+              { id: 'tpq', label: 'Pendidikan TPQ' },
+              { id: 'participants', label: 'Peserta' },
               { id: 'disability', label: 'Disabilitas' },
+              { id: 'categories', label: 'Kategori' },
+              { id: 'communities', label: 'Komunitas' },
+              { id: 'articles', label: 'Artikel' },
+              { id: 'bank-soal', label: 'Bank Soal' },
+              { id: 'kosakata-isyarat', label: 'Kosakata Isyarat' },
               { id: 'auth', label: 'Autentikasi' },
               { id: 'system', label: 'Sistem' },
             ].map(m => (
@@ -205,6 +224,11 @@ export const LogsModal: React.FC<LogsModalProps> = ({
                         <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${mod.color}`}>
                           {mod.label}
                         </span>
+                        {Boolean(log.isPermanent) && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+                            RIWAYAT PERMANEN
+                          </span>
+                        )}
                         <span className={`text-[10px] font-bold px-2 py-0.2 border rounded ${getStatusBadge(log.status)}`}>
                           {log.status.toUpperCase()}
                         </span>
@@ -226,7 +250,7 @@ export const LogsModal: React.FC<LogsModalProps> = ({
                     </div>
                   </div>
 
-                  {onDeleteLogItem && (
+                  {onDeleteLogItem && !Boolean(log.isPermanent) && (
                     <button
                       onClick={() => {
                         if (confirm(`Hapus catatan log "${log.action}"?`)) {

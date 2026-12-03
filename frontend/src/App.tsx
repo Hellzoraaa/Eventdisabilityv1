@@ -235,7 +235,11 @@ export default function App() {
         }
       }],
       ['logs', async () => {
-        const data = await fetchJson<{ logs?: SystemLog[] }>('/api/logs');
+        if (authenticatedUser?.role !== 'superadmin') {
+          setSystemLogs([]);
+          return;
+        }
+        const data = await fetchJson<{ logs?: SystemLog[] }>('/api/logs?limit=500');
         setSystemLogs(Array.isArray(data.logs) ? data.logs : []);
       }],
     ];
@@ -437,7 +441,7 @@ export default function App() {
 
   const handleRefreshLogs = async () => {
     try {
-      const res = await fetch('/api/logs');
+      const res = await fetch('/api/logs?limit=500');
       if (res.ok) {
         const data = await res.json();
         if (data.logs) setSystemLogs(data.logs);
@@ -451,8 +455,8 @@ export default function App() {
     try {
       const res = await fetch('/api/logs', { method: 'DELETE' });
       if (res.ok) {
-        setSystemLogs([]);
-        showToast('Semua logs aktivitas berhasil dihapus.');
+        await handleRefreshLogs();
+        showToast('Log aktivitas biasa dihapus. Riwayat penghapusan tersimpan permanen.');
       }
     } catch (err) {
       console.error(err);
@@ -464,8 +468,8 @@ export default function App() {
     try {
       const res = await fetch(`/api/logs/${id}`, { method: 'DELETE' });
       if (res.ok) {
-        setSystemLogs(prev => prev.filter(l => l.id !== id));
-        showToast('Catatan log berhasil dihapus.');
+        await handleRefreshLogs();
+        showToast('Catatan log dihapus. Riwayat penghapusannya tersimpan permanen.');
       } else {
         showToast('Gagal menghapus log.');
       }
@@ -686,7 +690,7 @@ export default function App() {
         currentUser={currentUser}
         appSettings={appSettings}
         onNavigate={setActiveView}
-        onOpenLogs={() => setIsLogsModalOpen(true)}
+        onOpenLogs={() => { if (currentUser?.role === 'superadmin') setIsLogsModalOpen(true); }}
         onOpenChangePassword={() => setIsChangePasswordModalOpen(true)}
         isMobileOpen={isMobileMenuOpen}
         onCloseMobile={() => setIsMobileMenuOpen(false)}
@@ -705,7 +709,7 @@ export default function App() {
           onNavigate={setActiveView}
           onOpenLogin={handleOpenLogin}
           onLogout={handleLogout}
-          onOpenLogs={() => setIsLogsModalOpen(true)}
+          onOpenLogs={() => { if (currentUser?.role === 'superadmin') setIsLogsModalOpen(true); }}
           onOpenChangePassword={() => setIsChangePasswordModalOpen(true)}
           unreadLogsCount={systemLogs.length}
           onToggleMobileMenu={() => setIsMobileMenuOpen(prev => !prev)}
@@ -1243,14 +1247,14 @@ export default function App() {
       </div>
 
       {/* Activity Logs System Modal (User request #3) */}
-      <LogsModal
+      {currentUser?.role === 'superadmin' && <LogsModal
         isOpen={isLogsModalOpen}
         onClose={() => setIsLogsModalOpen(false)}
         logs={systemLogs}
         onRefreshLogs={handleRefreshLogs}
         onClearLogs={handleClearLogs}
         onDeleteLogItem={handleDeleteLogItem}
-      />
+      />}
 
       {/* Login Form Modal */}
       <LoginFormModal

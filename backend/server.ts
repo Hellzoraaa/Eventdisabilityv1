@@ -465,6 +465,47 @@ async function addSystemLog(user: string, userRole: string, action: string, modu
   }
 }
 
+// Tabel terpisah untuk jejak penghapusan. Data di tabel ini tidak pernah
+// dihapus oleh endpoint Logs Sistem, termasuk saat seluruh log biasa dibersihkan.
+let deletionAuditTableReady = false;
+async function ensureDeletionAuditTable(pool: any) {
+  if (deletionAuditTableReady) return;
+  await pool.query(`CREATE TABLE IF NOT EXISTS system_log_deletion_audit (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    audit_id VARCHAR(64) NOT NULL,
+    timestamp TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    actor_user_id VARCHAR(100) NULL,
+    actor_name VARCHAR(255) NOT NULL,
+    actor_role VARCHAR(50) NOT NULL,
+    action VARCHAR(100) NOT NULL,
+    target_log_id VARCHAR(50) NULL,
+    deleted_count INT UNSIGNED NOT NULL DEFAULT 0,
+    details TEXT NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_system_log_deletion_audit_id (audit_id),
+    KEY idx_system_log_deletion_audit_timestamp (timestamp)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  deletionAuditTableReady = true;
+}
+
+async function addPermanentDeletionAudit(
+  pool: any,
+  actor: any,
+  action: string,
+  targetLogId: string | null,
+  deletedCount: number,
+  details: string
+) {
+  await ensureDeletionAuditTable(pool);
+  const auditId = `permanent_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+  await pool.query(
+    `INSERT INTO system_log_deletion_audit
+      (audit_id, actor_user_id, actor_name, actor_role, action, target_log_id, deleted_count, details)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [auditId, actor?.id || null, actor?.name || 'Tidak diketahui', actor?.role || 'superadmin', action, targetLogId, deletedCount, details]
+  );
+}
+
 async function getUserById(userId: string) {
   const pool = await getPool();
   const [rows] = await pool.query(
@@ -477,6 +518,107 @@ async function getUserById(userId: string) {
   if (!Array.isArray(rows) || rows.length === 0) return null;
   return mapDbUser(rows[0]);
 }
+
+async function requireSuperAdmin(req: express.Request, res: express.Response) {
+  const sessionUserId = readSessionUserId(req);
+  if (!sessionUserId) {
+    res.status(401).json({ error: 'Silakan login sebagai Super Admin.' });
+    return null;
+  }
+  const user = await getUserById(sessionUserId);
+  if (!user || user.role !== 'superadmin') {
+    res.status(403).json({ error: 'Logs Sistem hanya dapat diakses oleh Super Admin.' });
+    return null;
+  }
+  return user;
+}
+
+// Audit middleware: catat setiap mutasi API setelah request berhasil diproses.
+// Ini menjadi pengaman terpusat agar endpoint baru tidak lupa menulis audit log.
+const auditModuleForPath = (pathname: string): string => {
+  if (/\/(auth|users)/.test(pathname)) return 'auth';
+  if (pathname.includes('/events')) return 'events';
+  if (pathname.includes('/tpq')) return 'tpq';
+  if (pathname.includes('/participants')) return 'participants';
+  if (pathname.includes('/disabilities')) return 'disability';
+  if (pathname.includes('/event-categories')) return 'categories';
+  if (pathname.includes('/communities')) return 'communities';
+  if (pathname.includes('/articles') || pathname.includes('/article-')) return 'articles';
+  if (pathname.includes('/bank-soal')) return 'bank-soal';
+  if (pathname.includes('/kosakata-isyarat')) return 'kosakata-isyarat';
+  if (pathname.includes('/test/')) return 'assessment';
+  if (pathname.includes('/app-settings')) return 'settings';
+  return 'system';
+};
+
+const auditActionForRequest = (method: string, pathname: string): string => {
+  if (/\/(approve|reject|publish)$/.test(pathname)) {
+    const action = pathname.endsWith('/approve') ? 'Persetujuan' : pathname.endsWith('/reject') ? 'Penolakan' : 'Perubahan Publikasi';
+    return action;
+  }
+  if (method === 'POST') return 'Tambah Data';
+  if (method === 'DELETE') return 'Hapus Data';
+  if (method === 'PUT' || method === 'PATCH') return 'Ubah Data';
+  return 'Aktivitas Data';
+};
+
+app.use('/api', (req, res, next) => {
+  const method = req.method.toUpperCase();
+  const pathname = req.path;
+  const hasDedicatedAudit =
+    pathname.startsWith('/auth/') || pathname.startsWith('/users') || pathname === '/app-settings' ||
+    pathname.startsWith('/event-categories') ||
+    (pathname === '/events' && method === 'POST') || /\/events\/[^/]+\/(approve|reject)$/.test(pathname) ||
+    /\/tpq\/[^/]+\/(approve|reject|publish)$/.test(pathname);
+  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) || pathname.startsWith('/logs') ||
+      pathname === '/public/visit' || pathname === '/test/lookup' || hasDedicatedAudit) {
+    return next();
+  }
+
+  const startedAt = Date.now();
+  res.once('finish', () => {
+    if (res.statusCode < 200 || res.statusCode >= 400) return;
+    void (async () => {
+      try {
+        const sessionUserId = readSessionUserId(req);
+        let actorName = 'Pengunjung';
+        let actorRole: string = 'guest';
+        if (sessionUserId) {
+          const actor = await getUserById(sessionUserId);
+          if (actor) {
+            actorName = actor.name || 'Pengguna';
+            actorRole = actor.role || 'mitra';
+          }
+        }
+
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const fields = Object.keys(body).filter((key) => !/password|token|otp|secret|email|phone|logo|image|file|base64/i.test(key));
+        const pathParts = pathname.split('/').filter(Boolean);
+        const resourceId = req.params?.id || (pathParts.length >= 2 ? pathParts[1] : '');
+        const resourceName = body.namaKegiatan || body.namaProgram || body.namaLengkap || body.nama || body.name || body.title || body.applicationName || '';
+        const moduleName = auditModuleForPath(pathname);
+        const action = auditActionForRequest(method, pathname);
+        const operation = method === 'POST' ? 'menambahkan' : method === 'DELETE' ? 'menghapus' : 'memperbarui';
+        const target = resourceName ? `data "${String(resourceName).slice(0, 100)}"` : `data pada ${pathname}`;
+        const changedFields = (method === 'PUT' || method === 'PATCH') && fields.length
+          ? ` Kolom yang dikirim: ${fields.join(', ')}.`
+          : '';
+        const duration = Date.now() - startedAt;
+        await addSystemLog(
+          actorName,
+          actorRole,
+          action,
+          moduleName,
+          `${actorName} ${operation} ${target}${resourceId && !resourceName ? ` (ID: ${resourceId})` : ''}.${changedFields} HTTP ${method} ${res.statusCode} dalam ${duration} ms.`,
+          'success'
+        );
+      } catch (error) {
+        console.error('[Audit Middleware] Gagal mencatat aktivitas:', error);
+      }
+    })();
+  });
+  next();
+});
 
 // ======================== AUTH ========================
 
@@ -1224,6 +1366,8 @@ app.post('/api/app-settings', async (req, res) => {
 
 app.get('/api/logs', async (req, res) => {
   try {
+    const admin = await requireSuperAdmin(req, res);
+    if (!admin) return;
     const pool = await getPool();
     const module = typeof req.query.module === 'string' ? req.query.module : '';
     const status = typeof req.query.status === 'string' ? req.query.status : '';
@@ -1237,7 +1381,19 @@ app.get('/api/logs', async (req, res) => {
     sql += ' ORDER BY timestamp DESC LIMIT ?';
     params.push(limit);
     const [rows] = await pool.query(sql, params);
-    return res.json({ logs: rows, total: Array.isArray(rows) ? rows.length : 0 });
+    await ensureDeletionAuditTable(pool);
+    const [permanentRows] = await pool.query(
+      `SELECT audit_id AS id, timestamp, actor_name AS user, actor_role AS userRole,
+              action, 'system' AS module, details, 'warning' AS status,
+              TRUE AS isPermanent, deleted_count AS deletedCount, target_log_id AS targetLogId
+       FROM system_log_deletion_audit
+       ORDER BY timestamp DESC LIMIT ?`, [limit]
+    );
+    const combined = [...(Array.isArray(rows) ? rows : []), ...(Array.isArray(permanentRows) ? permanentRows : [])]
+      .filter((row: any) => (!module || module === 'all' || row.module === module) && (!status || status === 'all' || row.status === status))
+      .sort((a: any, b: any) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+      .slice(0, limit);
+    return res.json({ logs: combined, total: combined.length });
   } catch (error) {
     console.error('[Logs GET] error:', error);
     return res.status(500).json({ error: 'Gagal mengambil log dari MySQL.' });
@@ -1246,16 +1402,20 @@ app.get('/api/logs', async (req, res) => {
 
 app.post('/api/logs', async (req, res) => {
   try {
-    const { user, userRole, action, module, details, status } = req.body ?? {};
+    const sessionUserId = readSessionUserId(req);
+    if (!sessionUserId) return res.status(401).json({ error: 'Silakan login terlebih dahulu.' });
+    const actor = await getUserById(sessionUserId);
+    if (!actor) return res.status(401).json({ error: 'Sesi pengguna tidak valid.' });
+    const { action, module, details, status } = req.body ?? {};
     if (!action || !details) return res.status(400).json({ error: 'Action and details are required' });
     const pool = await getPool();
     const id = `log_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     await pool.query(
       `INSERT INTO system_logs (log_id_string, user, user_role, action, module, details, status)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [id, user || 'Pengguna', userRole || 'guest', action, module || 'system', details, status || 'info']
+      [id, actor.name, actor.role, action, module || 'system', details, status || 'info']
     );
-    return res.status(201).json({ success: true, log: { id, timestamp: new Date().toISOString(), user, userRole, action, module, details, status } });
+    return res.status(201).json({ success: true, log: { id, timestamp: new Date().toISOString(), user: actor.name, userRole: actor.role, action, module, details, status } });
   } catch (error) {
     console.error('[Logs POST] error:', error);
     return res.status(500).json({ error: 'Gagal menyimpan log ke MySQL.' });
@@ -1264,9 +1424,21 @@ app.post('/api/logs', async (req, res) => {
 
 app.delete('/api/logs', async (req, res) => {
   try {
+    const admin = await requireSuperAdmin(req, res);
+    if (!admin) return;
     const pool = await getPool();
+    const [countRows] = await pool.query('SELECT COUNT(*) AS total FROM system_logs');
+    const deletedCount = Number((countRows as any[])?.[0]?.total || 0);
+    if (deletedCount === 0) {
+      return res.json({ success: true, message: 'Tidak ada log aktivitas biasa yang perlu dihapus.' });
+    }
+    // Simpan bukti permanen SEBELUM menghapus log biasa.
+    await addPermanentDeletionAudit(
+      pool, admin, 'Hapus Semua Log', null, deletedCount,
+      `Super Admin ${admin.name} menghapus seluruh log aktivitas biasa. Jumlah catatan yang dihapus: ${deletedCount}. Riwayat tindakan ini bersifat permanen.`
+    );
     await pool.query('DELETE FROM system_logs');
-    return res.json({ success: true, message: 'Semua logs aktivitas berhasil dihapus.' });
+    return res.json({ success: true, message: 'Log biasa dihapus. Riwayat penghapusan permanen tetap tersimpan.' });
   } catch (error) {
     console.error('[Logs DELETE] error:', error);
     return res.status(500).json({ error: 'Gagal menghapus logs dari MySQL.' });
@@ -1275,10 +1447,25 @@ app.delete('/api/logs', async (req, res) => {
 
 app.delete('/api/logs/:id', async (req, res) => {
   try {
+    const admin = await requireSuperAdmin(req, res);
+    if (!admin) return;
     const pool = await getPool();
-    const [result] = await pool.query('DELETE FROM system_logs WHERE log_id_string = ?', [String(req.params.id)]);
-    if ((result as any).affectedRows === 0) return res.status(404).json({ error: 'Log tidak ditemukan.' });
-    return res.json({ success: true, message: 'Log berhasil dihapus.' });
+    const targetLogId = String(req.params.id);
+    const [targetRows] = await pool.query(
+      'SELECT log_id_string, user, user_role, action, module, details, timestamp FROM system_logs WHERE log_id_string = ? LIMIT 1',
+      [targetLogId]
+    );
+    if (!Array.isArray(targetRows) || targetRows.length === 0) {
+      // ID permanen bukan bagian dari system_logs sehingga tidak dapat dihapus.
+      return res.status(404).json({ error: 'Log biasa tidak ditemukan atau merupakan riwayat permanen.' });
+    }
+    const target = (targetRows as any[])[0];
+    await addPermanentDeletionAudit(
+      pool, admin, 'Hapus Satu Log', targetLogId, 1,
+      `Super Admin ${admin.name} menghapus log milik ${target.user} (${target.user_role}); aktivitas: ${target.action}; modul: ${target.module}; waktu log: ${new Date(target.timestamp).toLocaleString('id-ID')}. Salinan rincian log: ${String(target.details).slice(0, 1200)}. Riwayat penghapusan ini bersifat permanen.`
+    );
+    await pool.query('DELETE FROM system_logs WHERE log_id_string = ?', [targetLogId]);
+    return res.json({ success: true, message: 'Log dihapus. Riwayat penghapusannya tersimpan permanen.' });
   } catch (error) {
     console.error('[Logs DELETE ID] error:', error);
     return res.status(500).json({ error: 'Gagal menghapus log dari MySQL.' });
