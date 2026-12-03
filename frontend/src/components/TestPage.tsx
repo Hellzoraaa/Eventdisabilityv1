@@ -4,7 +4,7 @@ import { goHome, leaveEventPage } from './EventDetailPage.tsx';
 import { RichContent } from './RichContent.tsx';
 
 // ---------------------------------------------------------------------------
-// Halaman Test peserta, dibuka dari menu Pendidikan > Test.
+// Halaman test mandiri untuk peserta, dibuka melalui tautan Pretest/Posttest dari dashboard.
 //   #test/pretest  |  #test/postest
 // Alur: isi email -> sistem mengecek event yang diikuti -> pilih event -> kerjakan soal -> nilai.
 // Kunci jawaban tidak pernah dikirim ke browser; penilaian dilakukan di server.

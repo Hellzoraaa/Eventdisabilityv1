@@ -338,13 +338,11 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
   const [isEventDropdownOpen, setIsEventDropdownOpen] = useState(false);
   const eventDropdownRef = useRef<HTMLDivElement>(null);
   const [isMobileEventOpen, setIsMobileEventOpen] = useState(false);
-  const [isEventTestOpen, setIsEventTestOpen] = useState(false);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
       if (eventDropdownRef.current && !eventDropdownRef.current.contains(e.target as Node)) {
         setIsEventDropdownOpen(false);
-        setIsEventTestOpen(false);
       }
     };
     document.addEventListener('mousedown', handleOutside);
@@ -498,7 +496,6 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
       const dis = cariDisabilitasQuran(quranJenis, activeDisabilities);
       if (dis) setFilterDisability(dis.kode);
     }
-    setIsEventTestOpen(false);
     setIsEventDropdownOpen(false);
     setIsMobileEventOpen(false);
     setIsMobileNavOpen(false);
@@ -508,15 +505,6 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
       () => document.getElementById('katalog-event')?.scrollIntoView({ behavior: 'smooth' }),
       dariArtikel ? 250 : 50
     );
-  };
-
-  // Pilih Test (Pretest / Postest) dari dropdown Event
-  const handleSelectTestFromEvent = (tipe: 'pretest' | 'postest') => {
-    setIsEventTestOpen(false);
-    setIsEventDropdownOpen(false);
-    setIsMobileEventOpen(false);
-    setIsMobileNavOpen(false);
-    window.location.hash = `#test/${tipe}`;
   };
 
   // Filter Program TPQ dari menu navbar (Tunanetra / tuli / Tunanetra Dan tuli)
@@ -1015,14 +1003,13 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                 {currentLang === 'id' ? 'Tentang Kami' : 'About Us'}
               </a>
 
-              {/* Dropdown Qur’an Isyarat & Qur’an Braille: jalan pintas ke Event, Test, Pendidikan, dan Artikel */}
+              {/* Dropdown Qur’an Isyarat & Qur’an Braille: jalan pintas ke Event, Pendidikan, dan Artikel */}
               <QuranNavMenu
                 jenis="isyarat"
                 label={currentLang === 'id' ? 'Qur’an Isyarat' : 'Sign Language Qur’an'}
                 lang={currentLang}
                 className={navItemClass('quran-isyarat')}
                 onSelectEvent={(jenis, tipe) => handleSelectEventTipe(tipe, jenis)}
-                onSelectTest={handleSelectTestFromEvent}
                 onSelectPendidikan={handleQuranPendidikan}
               />
               <QuranNavMenu
@@ -1031,7 +1018,6 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                 lang={currentLang}
                 className={navItemClass('quran-braille')}
                 onSelectEvent={(jenis, tipe) => handleSelectEventTipe(tipe, jenis)}
-                onSelectTest={handleSelectTestFromEvent}
                 onSelectPendidikan={handleQuranPendidikan}
               />
 
@@ -1039,7 +1025,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
               <div ref={eventDropdownRef} className="relative">
                 <button
                   type="button"
-                  onClick={() => { setIsEventDropdownOpen(prev => !prev); setIsEventTestOpen(false); }}
+                  onClick={() => setIsEventDropdownOpen(prev => !prev)}
                   aria-haspopup="menu"
                   aria-expanded={isEventDropdownOpen}
                   className={`${navItemClass('katalog-event')} inline-flex items-center gap-1 cursor-pointer`}
@@ -1073,45 +1059,6 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                       </button>
                     ))}
 
-                    {/* Test: klik untuk menampilkan Pretest & Postest */}
-                    <button
-                      type="button"
-                      role="menuitem"
-                      aria-haspopup="menu"
-                      aria-expanded={isEventTestOpen}
-                      onClick={() => setIsEventTestOpen(prev => !prev)}
-                      className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-[13.5px] font-semibold text-left transition-colors cursor-pointer ${
-                        isEventTestOpen ? 'bg-emerald-50 text-[#006316]' : 'text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      <span>Test</span>
-                      <Icon
-                        name="keyboard_arrow_down"
-                        className="text-[18px] leading-none transition-transform duration-200"
-                        style={{ transform: isEventTestOpen ? 'rotate(180deg)' : 'none' }}
-                        aria-hidden="true"
-                      />
-                    </button>
-                    {isEventTestOpen && (
-                      <div className="ml-3 w-[calc(100%-0.75rem)] min-w-0 pl-2 border-l-2 border-emerald-100 flex flex-col gap-1">
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => handleSelectTestFromEvent('pretest')}
-                          className="w-full min-w-0 flex items-center px-3 py-2.5 rounded-xl text-[13.5px] font-semibold text-left text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
-                        >
-                          Pretest
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => handleSelectTestFromEvent('postest')}
-                          className="w-full min-w-0 flex items-center px-3 py-2.5 rounded-xl text-[13.5px] font-semibold text-left text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
-                        >
-                          Postest
-                        </button>
-                      </div>
-                    )}
                   </div>
                 )}
               </div>
@@ -1350,7 +1297,6 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                 label="Qur’an Isyarat"
                 className={navMobileClass('quran-isyarat')}
                 onSelectEvent={(jenis, tipe) => handleSelectEventTipe(tipe, jenis)}
-                onSelectTest={handleSelectTestFromEvent}
                 onSelectPendidikan={handleQuranPendidikan}
                 onNavigate={() => setIsMobileNavOpen(false)}
               />
@@ -1360,7 +1306,6 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                 label="Qur’an Braille"
                 className={navMobileClass('quran-braille')}
                 onSelectEvent={(jenis, tipe) => handleSelectEventTipe(tipe, jenis)}
-                onSelectTest={handleSelectTestFromEvent}
                 onSelectPendidikan={handleQuranPendidikan}
                 onNavigate={() => setIsMobileNavOpen(false)}
               />
@@ -1391,36 +1336,6 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                       </button>
                     ))}
 
-                    {/* Test: ketuk untuk menampilkan Pretest & Postest */}
-                    <button
-                      type="button"
-                      aria-expanded={isEventTestOpen}
-                      onClick={() => setIsEventTestOpen(prev => !prev)}
-                      className={`flex items-center justify-between px-3 py-2 rounded-lg text-left text-[13.5px] cursor-pointer ${
-                        isEventTestOpen ? 'bg-emerald-50 text-[#006316] font-bold' : 'hover:bg-slate-100'
-                      }`}
-                    >
-                      <span>Test</span>
-                      <Icon name={isEventTestOpen ? 'expand_less' : 'expand_more'} className="text-[18px]" />
-                    </button>
-                    {isEventTestOpen && (
-                      <div className="ml-3 w-[calc(100%-0.75rem)] min-w-0 pl-2 border-l-2 border-emerald-100 flex flex-col gap-1">
-                        <button
-                          type="button"
-                          onClick={() => handleSelectTestFromEvent('pretest')}
-                          className="w-full min-w-0 flex items-center px-3 py-2 rounded-lg text-left text-[13.5px] hover:bg-slate-100 cursor-pointer touch-manipulation"
-                        >
-                          Pretest
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleSelectTestFromEvent('postest')}
-                          className="w-full min-w-0 flex items-center px-3 py-2 rounded-lg text-left text-[13.5px] hover:bg-slate-100 cursor-pointer touch-manipulation"
-                        >
-                          Postest
-                        </button>
-                      </div>
-                    )}
                   </div>
                 )}
               </div>

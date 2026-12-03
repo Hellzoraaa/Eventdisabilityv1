@@ -1,6 +1,7 @@
 import { PERSYARATAN_DEFAULT } from '../utils/persyaratanTemplate.ts';
 import React, { useEffect, useState } from 'react';
 import { Icon } from './Icon.tsx';
+import { TestLinksPanel } from './TestLinksPanel.tsx';
 import { TPQManagement } from './TPQManagement.tsx';
 import { PersyaratanPicker } from './PersyaratanPicker.tsx';
 import { BenefitPicker } from './BenefitPicker.tsx';
@@ -551,6 +552,8 @@ export const DashboardMitra: React.FC<DashboardMitraProps> = ({
           </div>
         </div>
       </div>
+
+      <TestLinksPanel />
 
       {/* Stats Summary Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-8">

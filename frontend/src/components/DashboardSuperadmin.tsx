@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Icon } from './Icon.tsx';
+import { TestLinksPanel } from './TestLinksPanel.tsx';
 import { 
   TrainingProposal, 
   Participant, 
@@ -124,6 +125,8 @@ export const DashboardSuperadmin: React.FC<DashboardSuperadminProps> = ({
           </button>
         )}
       </div>
+
+      <TestLinksPanel />
 
       {/* SECTION 1: FUNNEL & SOURCES (2 COLUMNS) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">

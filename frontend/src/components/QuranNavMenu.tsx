@@ -9,7 +9,6 @@ import { ARTIKEL_MENU, articleHref, RouteJenis } from './ArticlesPage.tsx';
  * sesuai jenis Qur’an yang dipilih:
  *
  *   Training Of Trainer / Pelatihan / Lomba Umum -> Katalog Event, disaring tipe + jenis Qur’an
- *   Test (Pretest / Postest)                      -> halaman Test
  *   Pendidikan                                    -> Program TPQ, disaring jenis peserta
  *   Pedoman / Panduan / Kosa Isyarat              -> Artikel > Isyarat | Braille > bagian terkait
  *
@@ -20,7 +19,6 @@ import { ARTIKEL_MENU, articleHref, RouteJenis } from './ArticlesPage.tsx';
 
 export type QuranJenis = RouteJenis; // 'braille' | 'isyarat'
 export type QuranEventTipe = 'tot' | 'pelatihan' | 'lomba';
-export type QuranTestTipe = 'pretest' | 'postest';
 
 const EVENT_ITEMS: { tipe: QuranEventTipe; id: string; en: string }[] = [
   { tipe: 'tot', id: 'Training Of Trainer', en: 'Training of Trainers' },
@@ -42,7 +40,6 @@ interface Props {
   /** Kelas tombol utama (desktop: gaya menu navbar, mobile: gaya item menu mobile). */
   className?: string;
   onSelectEvent: (jenis: QuranJenis, tipe: QuranEventTipe) => void;
-  onSelectTest: (tipe: QuranTestTipe) => void;
   onSelectPendidikan: (jenis: QuranJenis) => void;
   /** Dipanggil setelah sebuah item dipilih (mis. menutup menu mobile). */
   onNavigate?: () => void;
@@ -64,12 +61,10 @@ export const QuranNavMenu: React.FC<Props> = ({
   variant = 'desktop',
   className = '',
   onSelectEvent,
-  onSelectTest,
   onSelectPendidikan,
   onNavigate,
 }) => {
   const [open, setOpen] = useState(false);
-  const [testOpen, setTestOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const id = lang === 'id';
 
@@ -81,13 +76,11 @@ export const QuranNavMenu: React.FC<Props> = ({
     const onDown = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
         setOpen(false);
-        setTestOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setOpen(false);
-        setTestOpen(false);
       }
     };
     document.addEventListener('mousedown', onDown);
@@ -100,11 +93,9 @@ export const QuranNavMenu: React.FC<Props> = ({
 
   const done = () => {
     setOpen(false);
-    setTestOpen(false);
     onNavigate?.();
   };
 
-  const testLabel = 'Test';
   const pendidikanLabel = id ? 'Pendidikan' : 'Education';
 
   /* ---------------------------- MOBILE (accordion) ---------------------------- */
@@ -134,27 +125,6 @@ export const QuranNavMenu: React.FC<Props> = ({
                 <span>{id ? item.id : item.en}</span>
               </button>
             ))}
-
-            {/* Test: ketuk untuk menampilkan Pretest & Postest */}
-            <button
-              type="button"
-              aria-expanded={testOpen}
-              onClick={() => setTestOpen(o => !o)}
-              className={`${row} justify-between ${testOpen ? 'bg-emerald-50 text-[#006316] font-bold' : ''}`}
-            >
-              <span>{testLabel}</span>
-              <Icon name={testOpen ? 'expand_less' : 'expand_more'} className="text-[18px]" />
-            </button>
-            {testOpen && (
-              <div className="ml-3 pl-2 border-l-2 border-emerald-100 flex flex-col space-y-1">
-                <button type="button" onClick={() => { onSelectTest('pretest'); done(); }} className={row}>
-                  Pretest
-                </button>
-                <button type="button" onClick={() => { onSelectTest('postest'); done(); }} className={row}>
-                  Postest
-                </button>
-              </div>
-            )}
 
             <button
               type="button"
@@ -214,29 +184,6 @@ export const QuranNavMenu: React.FC<Props> = ({
               <span>{id ? ev.id : ev.en}</span>
             </button>
           ))}
-
-          {/* Test: klik untuk menampilkan Pretest & Postest */}
-          <button
-            type="button"
-            role="menuitem"
-            aria-haspopup="menu"
-            aria-expanded={testOpen}
-            onClick={() => setTestOpen(o => !o)}
-            className={`${item} justify-between ${testOpen ? '!bg-emerald-50 !text-[#006316]' : ''}`}
-          >
-            <span>{testLabel}</span>
-            <Chevron open={testOpen} />
-          </button>
-          {testOpen && (
-            <div className="ml-3 w-[calc(100%-0.75rem)] min-w-0 pl-2 border-l-2 border-emerald-100 flex flex-col gap-1">
-              <button type="button" role="menuitem" onClick={() => { onSelectTest('pretest'); done(); }} className={item}>
-                Pretest
-              </button>
-              <button type="button" role="menuitem" onClick={() => { onSelectTest('postest'); done(); }} className={item}>
-                Postest
-              </button>
-            </div>
-          )}
 
           <button
             type="button"
