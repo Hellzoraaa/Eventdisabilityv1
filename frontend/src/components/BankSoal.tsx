@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from './Icon.tsx';
+import { Maximize2, Minimize2 } from 'lucide-react';
 import { RichEditorProvider, RichField, RichToolbar } from './RichTextEditor.tsx';
 import { RichContent } from './RichContent.tsx';
 import { TrainingProposal, User } from '../types.ts';
@@ -34,6 +35,7 @@ export const BankSoal: React.FC<Props> = ({ currentUser, events }) => {
   const [notice, setNotice] = useState('');
   const [filterTipe, setFilterTipe] = useState<'semua' | Soal['tipe']>('semua');
   const [showForm, setShowForm] = useState(false);
+  const [formMaximized, setFormMaximized] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const [eventId, setEventId] = useState('');
@@ -119,7 +121,7 @@ export const BankSoal: React.FC<Props> = ({ currentUser, events }) => {
       if (!res.ok) throw new Error(data.error || 'Gagal menyimpan soal.');
       const total = Number(data.inserted) || items.length;
       setNotice(total > 1 ? `${total} soal berhasil ditambahkan.` : 'Soal berhasil ditambahkan.');
-      reset(); setShowForm(false); await load();
+      reset(); setShowForm(false); setFormMaximized(false); await load();
     } catch (err) { setError(err instanceof Error ? err.message : 'Gagal menyimpan soal.'); }
     finally { setSaving(false); }
   };
@@ -155,7 +157,14 @@ export const BankSoal: React.FC<Props> = ({ currentUser, events }) => {
 
       {showForm && (
         <RichEditorProvider>
-        <form onSubmit={submit} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 text-[13px]">
+        <form onSubmit={submit} className={`${formMaximized ? 'fixed inset-3 z-[100] overflow-y-auto shadow-2xl ring-1 ring-slate-300' : 'relative'} bg-white rounded-2xl border border-slate-200 p-5 md:p-7 space-y-5 text-[13px]`}>
+          <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-3">
+            <div><h2 className="text-base font-bold text-slate-900">Editor Bank Soal</h2><p className="text-xs text-slate-500 mt-0.5">Ruang kerja penulisan soal dan pilihan jawaban</p></div>
+            <button type="button" onClick={() => setFormMaximized(v => !v)} className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100" aria-label={formMaximized ? 'Kembalikan ukuran editor' : 'Maksimalkan editor'}>
+              {formMaximized ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+              {formMaximized ? 'Kembalikan' : 'Layar penuh'}
+            </button>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div><label className="block font-semibold mb-1">Event</label>
               <select value={eventId} onChange={e => setEventId(e.target.value)} className={inputCls}>
@@ -191,7 +200,7 @@ export const BankSoal: React.FC<Props> = ({ currentUser, events }) => {
                   <div key={i} className="flex items-start gap-2">
                     <span className="w-6 pt-2.5 font-bold text-slate-600 shrink-0">{HURUF[i]}.</span>
                     <div className="min-w-0 flex-1">
-                      <RichField id={`soal-${d.key}-pilihan-${i}`} label={`Soal ${n + 1}: Pilihan ${HURUF[i]}`} value={p} placeholder={`Pilihan ${HURUF[i]}`} minHeight={44}
+                      <RichField id={`soal-${d.key}-pilihan-${i}`} label={`Soal ${n + 1}: Pilihan ${HURUF[i]}`} value={p} placeholder={`Pilihan ${HURUF[i]}`} minHeight={76}
                         onChange={html => patchDraft(d.key, x => ({ ...x, pilihan: x.pilihan.map((v, j) => j === i ? html : v) }))} />
                     </div>
                   </div>
@@ -206,7 +215,7 @@ export const BankSoal: React.FC<Props> = ({ currentUser, events }) => {
           ))}
 
           <div className="flex flex-wrap items-center justify-end gap-3 pt-3 border-t border-slate-100">
-            <button type="button" onClick={() => { reset(); setShowForm(false); }} className="px-5 py-2.5 rounded-xl font-semibold hover:bg-slate-100">Batal</button>
+            <button type="button" onClick={() => { reset(); setShowForm(false); setFormMaximized(false); }} className="px-5 py-2.5 rounded-xl font-semibold hover:bg-slate-100">Batal</button>
             <button type="button" onClick={addDraft} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-primary text-primary font-semibold hover:bg-primary/5 cursor-pointer">
               <Icon name="add_circle" className="text-[18px]" />Tambah Soal
             </button>

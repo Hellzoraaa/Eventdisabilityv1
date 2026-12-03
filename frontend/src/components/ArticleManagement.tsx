@@ -2,12 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignCenter, AlignLeft, AlignRight, Bold, FileText, ImagePlus, Italic,
   Link2, List, ListOrdered, Plus, Redo2, Save, Search, Send, Table2,
-  Trash2, Underline, Undo2, Type, Eye, Pencil, X, ImageIcon, Upload,
+  Trash2, Underline, Undo2, Type, Eye, Pencil, X, ImageIcon, Upload, Maximize2, Minimize2,
 } from 'lucide-react';
 import {
   FONT_ACCEPT, FONT_MAX_MB, fontFamilyFromFileName, isFontFile, loadArticleFonts,
   readFileAsBase64, fontTagsToInlineStyle, type UploadedFont,
 } from '../utils/articleFonts.ts';
+import { sanitizePastedHtml } from '../utils/richText.ts';
 
 type ArticleStatus = 'draft' | 'published';
 
@@ -179,11 +180,27 @@ export const ArticleManagement: React.FC = () => {
   const [fontBusy, setFontBusy] = useState(false);
   const fontInputRef = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState(false);
+  const [editorMaximized, setEditorMaximized] = useState(false);
   const [previewHtml, setPreviewHtml] = useState('');
   const [tableContext, setTableContext] = useState(false);
 
   const editorRef = useRef<HTMLDivElement>(null);
   const savedRangeRef = useRef<Range | null>(null);
+
+  const handleRichPaste = (event: React.ClipboardEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const html = event.clipboardData.getData('text/html');
+    const plain = event.clipboardData.getData('text/plain');
+    const safeHtml = html ? sanitizePastedHtml(html) : '';
+    if (safeHtml && safeHtml.trim()) {
+      document.execCommand('insertHTML', false, safeHtml);
+    } else {
+      document.execCommand('insertText', false, plain);
+    }
+    normalizeEditorFontMarkup();
+    rememberSelection();
+    updateTableContext();
+  };
 
   /* ------------------------------------------------------------------ */
   /* API                                                                 */
@@ -316,6 +333,7 @@ export const ArticleManagement: React.FC = () => {
     setFont(fonts.includes('Arial') ? 'Arial' : fonts[0] || 'Arial');
     setFontSize(16);
     setPreview(false);
+    setEditorMaximized(false);
     setMessage(null);
 
     if (editorRef.current) {
@@ -367,6 +385,20 @@ export const ArticleManagement: React.FC = () => {
       selection.removeAllRanges();
       selection.addRange(savedRangeRef.current);
     }
+  };
+
+  // Pastikan toolbar selalu memiliki titik sisip meskipun pengguna baru saja memindahkan fokus.
+  const ensureEditorSelection = () => {
+    const root = editorRef.current;
+    const selection = window.getSelection();
+    if (!root || !selection) return;
+    if (selection.rangeCount && root.contains(selection.anchorNode)) return;
+    const range = document.createRange();
+    range.selectNodeContents(root);
+    range.collapse(false);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    savedRangeRef.current = range.cloneRange();
   };
 
   const runCommand = (command: string, value?: string) => {
@@ -1254,13 +1286,23 @@ export const ArticleManagement: React.FC = () => {
         {/* -------------------------------- Editor -------------------------------- */}
         <section
           aria-labelledby="editor-heading"
-          className="space-y-4 rounded-lg border border-slate-200 bg-white p-4"
+          className={`${editorMaximized ? 'fixed inset-3 z-[100] overflow-y-auto shadow-2xl ring-1 ring-slate-300' : ''} space-y-4 rounded-lg border border-slate-200 bg-white p-4 md:p-6`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 id="editor-heading" className="text-base font-semibold text-slate-900">
               {selectedId ? 'Ubah artikel' : 'Artikel baru'}
             </h2>
 
+            <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setEditorMaximized(value => !value)}
+              aria-label={editorMaximized ? 'Kembalikan ukuran editor' : 'Maksimalkan editor'}
+              className="inline-flex items-center gap-2 rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            >
+              {editorMaximized ? <Minimize2 aria-hidden="true" className="h-4 w-4" /> : <Maximize2 aria-hidden="true" className="h-4 w-4" />}
+              {editorMaximized ? 'Kembalikan' : 'Layar penuh'}
+            </button>
             <button
               type="button"
               onClick={togglePreview}
@@ -1274,6 +1316,7 @@ export const ArticleManagement: React.FC = () => {
               )}
               {preview ? 'Kembali ke editor' : 'Pratinjau'}
             </button>
+            </div>
           </div>
 
           <div>
@@ -1397,7 +1440,7 @@ export const ArticleManagement: React.FC = () => {
           <div
             role="toolbar"
             aria-label="Format teks"
-            className={`flex flex-wrap items-center gap-1 rounded-md border border-slate-200 bg-slate-50 p-1.5 ${
+            className={`sticky top-2 z-40 flex flex-wrap items-center gap-1 rounded-md border border-slate-200 bg-slate-50 p-1.5 shadow-sm ${
               preview ? 'hidden' : ''
             }`}
           >
@@ -1442,6 +1485,12 @@ export const ArticleManagement: React.FC = () => {
               ))}
             </select>
 
+            <select aria-label="Gaya paragraf" defaultValue="p" onMouseDown={(event) => event.preventDefault()} onChange={(event) => runCommand('formatBlock', event.target.value)} className="h-9 rounded-md border border-slate-300 bg-white px-2 text-sm">
+              <option value="p">Paragraf</option><option value="h1">Heading 1</option><option value="h2">Heading 2</option><option value="h3">Heading 3</option><option value="blockquote">Kutipan</option>
+            </select>
+            <label title="Warna teks" className="inline-flex h-9 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-600">A <input aria-label="Warna teks" type="color" defaultValue="#1e293b" onChange={(event) => runCommand('foreColor', event.target.value)} className="h-5 w-5 cursor-pointer border-0 bg-transparent p-0" /></label>
+            <label title="Warna sorotan" className="inline-flex h-9 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-600"><span className="bg-yellow-200 px-1">Sorot</span><input aria-label="Warna sorotan" type="color" defaultValue="#fff2a8" onChange={(event) => runCommand('hiliteColor', event.target.value)} className="h-5 w-5 cursor-pointer border-0 bg-transparent p-0" /></label>
+            <button type="button" title="Hapus format" aria-label="Hapus format" onMouseDown={(event) => event.preventDefault()} onClick={() => runCommand('removeFormat')} className={iconButtonClass}><X aria-hidden="true" className="h-4 w-4" /></button>
             <span aria-hidden="true" className="mx-1 h-6 w-px bg-slate-300" />
 
             {toolbar.map(({ label, icon: Icon, action }) => (
@@ -1490,6 +1539,7 @@ export const ArticleManagement: React.FC = () => {
               aria-labelledby="editor-label"
               contentEditable
               suppressContentEditableWarning
+              onPaste={handleRichPaste}
               onPointerDown={startTableResize}
               onBlur={rememberSelection}
               onFocus={() => {
@@ -1519,7 +1569,7 @@ export const ArticleManagement: React.FC = () => {
                 updateTableContext();
               }}
               style={{ fontFamily: font, fontSize: `${fontSize}px` }}
-              className="min-h-[32rem] w-full max-w-none overflow-auto rounded-md border border-slate-300 bg-white p-4 leading-relaxed text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/30 [&_a]:text-blue-700 [&_a]:underline [&_img]:max-w-full [&_ol]:list-decimal [&_ol]:pl-6 [&_td]:border [&_td]:border-slate-300 [&_td]:cursor-text [&_th]:border [&_th]:border-slate-300 [&_th]:cursor-text [&_table]:max-w-full [&_ul]:list-disc [&_ul]:pl-6"
+              className={`${editorMaximized ? 'min-h-[calc(100vh-18rem)]' : 'min-h-[70vh]'} w-full max-w-none overflow-auto rounded-md border border-slate-300 bg-white p-4 leading-relaxed text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/30 [&_a]:text-blue-700 [&_a]:underline [&_h1]:my-3 [&_h1]:text-3xl [&_h1]:font-bold [&_h2]:my-3 [&_h2]:text-2xl [&_h2]:font-bold [&_h3]:my-2 [&_h3]:text-xl [&_h3]:font-semibold [&_blockquote]:border-l-4 [&_blockquote]:border-slate-300 [&_blockquote]:pl-4 [&_blockquote]:italic [&_img]:max-w-full [&_ol]:list-decimal [&_ol]:pl-6 [&_td]:border [&_td]:border-slate-300 [&_td]:cursor-text [&_th]:border [&_th]:border-slate-300 [&_th]:cursor-text [&_table]:max-w-full [&_ul]:list-disc [&_ul]:pl-6`}
             />
           </div>
 

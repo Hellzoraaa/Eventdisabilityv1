@@ -57,7 +57,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const navItemClass = (isActive: boolean) =>
-    `w-full flex items-center px-4 py-2.5 rounded-xl text-[13px] transition-all text-left cursor-pointer ${
+    `w-full flex items-center justify-center group-hover:justify-start gap-3 px-0 group-hover:px-4 py-2.5 rounded-xl text-[13px] transition-all text-left cursor-pointer ${
       isActive
         ? 'bg-[#e0f2fe] text-[#0369a1] font-bold shadow-xs'
         : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100 font-medium'
@@ -68,7 +68,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Top Brand & Profiles */}
       <div className="overflow-y-auto pr-1">
         {/* Brand Header matching the image */}
-        <div className="flex items-center justify-between gap-2.5 px-3 py-4 mb-3 border-b border-slate-200">
+        <div className="flex items-center justify-center group-hover:justify-between gap-2.5 px-3 py-4 mb-3 border-b border-slate-200">
           <div className="flex items-center gap-2.5 min-w-0">
             {appSettings?.logo ? (
               <img
@@ -79,7 +79,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             ) : (
               <QuranEmblemLogo size="sm" />
             )}
-            <div className="flex flex-col min-w-0">
+            <div className="flex flex-col min-w-0 sidebar-brand-text opacity-0 w-0 overflow-hidden whitespace-nowrap group-hover:opacity-100 group-hover:w-auto">
               <span className="text-[13.5px] font-bold text-slate-900 tracking-tight leading-tight truncate">
                 {appSettings?.applicationName || "Event For Disability to Qur'an"}
               </span>
@@ -110,7 +110,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => handleItemClick(() => onNavigate(currentUser.role === 'superadmin' ? 'superadmin' : 'mitra'))}
               className={navItemClass(isItemActive('dashboard'))}
             >
-              <span>Dashboard Utama</span>
+              <Icon name="home" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Dashboard Utama</span>
             </button>
           )}
 
@@ -120,13 +120,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => handleItemClick(() => onNavigate('settings'))}
               className={navItemClass(isItemActive('settings'))}
             >
-              <span>Application Setting</span>
+              <Icon name="settings" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Application Setting</span>
             </button>
           )}
 
           {/* KATALOG & PETA Group */}
           <div className="pt-3 pb-1">
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-3">
+            <span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto  text-[10px] font-bold text-slate-400 uppercase tracking-wider px-3">
               Katalog & Peta
             </span>
           </div>
@@ -136,7 +136,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={() => handleItemClick(() => onNavigate('events'))}
             className={navItemClass(isItemActive('events'))}
           >
-            <span>Event Pelatihan</span>
+            <Icon name="calendar" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Event Pelatihan</span>
           </button>
 
           {/* Peta Mitra & Yayasan */}
@@ -153,12 +153,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
             })}
             className={navItemClass(isItemActive('map'))}
           >
-            <span>Peta Mitra & Yayasan</span>
+            <Icon name="map-pin" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Peta Mitra & Yayasan</span>
           </button>
 
           {/* KELOLA & MASTER Group */}
           <div className="pt-3 pb-1">
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-3">
+            <span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto  text-[10px] font-bold text-slate-400 uppercase tracking-wider px-3">
               Kelola & Master
             </span>
           </div>
@@ -166,7 +166,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {/* Persetujuan Pengajuan (Super Admin only) */}
           {currentUser?.role === 'superadmin' && (
             <button onClick={() => handleItemClick(() => onNavigate('approvals'))} className={navItemClass(isItemActive('approvals'))}>
-              <span>Persetujuan Pengajuan</span>
+              <Icon name="check-circle" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Persetujuan Pengajuan</span>
             </button>
           )}
 
@@ -176,7 +176,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => handleItemClick(() => onNavigate('manage_events'))}
               className={navItemClass(isItemActive('manage_events'))}
             >
-              <span>Kelola Event</span>
+              <Icon name="briefcase" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Kelola Event</span>
             </button>
           )}
 
@@ -186,14 +186,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => handleItemClick(() => onNavigate('manage_tpq'))}
               className={navItemClass(isItemActive('manage_tpq'))}
             >
-              <span>Kelola Pendidikan</span>
+              <Icon name="book-open" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Kelola Pendidikan</span>
             </button>
           )}
 
           {/* Manajemen Artikel (Super Admin only) */}
           {currentUser && currentUser.role === 'superadmin' && (
             <button onClick={() => handleItemClick(() => onNavigate('articles'))} className={navItemClass(isItemActive('articles'))}>
-              <span>Manajemen Artikel</span>
+              <Icon name="file-text" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Manajemen Artikel</span>
             </button>
           )}
 
@@ -203,7 +203,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => handleItemClick(() => onNavigate('bank_soal'))}
               className={navItemClass(isItemActive('bank_soal'))}
             >
-              <span>Bank Soal</span>
+              <Icon name="edit" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Bank Soal</span>
             </button>
           )}
 
@@ -212,7 +212,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={() => handleItemClick(() => onNavigate('kosakata'))}
             className={navItemClass(isItemActive('kosakata'))}
           >
-            <span>Kosakata Isyarat Keislaman</span>
+            <Icon name="book" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Kosakata Isyarat Keislaman</span>
           </button>
 
           {/* Data Peserta (Super Admin: semua peserta; Mitra: hanya peserta event/program miliknya) */}
@@ -221,7 +221,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => handleItemClick(() => onNavigate('participants'))}
               className={navItemClass(isItemActive('participants'))}
             >
-              <span>Data Peserta</span>
+              <Icon name="users" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Data Peserta</span>
             </button>
           )}
 
@@ -231,7 +231,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => handleItemClick(() => onNavigate('disabilities'))}
               className={navItemClass(isItemActive('disabilities'))}
             >
-              <span>Kelola Disabilitas</span>
+              <Icon name="heart" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Kelola Disabilitas</span>
             </button>
           )}
 
@@ -241,7 +241,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => handleItemClick(() => onNavigate('users'))}
               className={navItemClass(isItemActive('users'))}
             >
-              <span>Manajemen Pengguna</span>
+              <Icon name="user" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Manajemen Pengguna</span>
             </button>
           )}
 
@@ -251,7 +251,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => handleItemClick(() => onNavigate('reports'))}
               className={navItemClass(isItemActive('reports'))}
             >
-              <span>Laporan & Statistik</span>
+              <Icon name="bar-chart" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Laporan & Statistik</span>
             </button>
           )}
 
@@ -261,7 +261,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => handleItemClick(onOpenChangePassword)}
               className="w-full flex items-center px-4 py-2.5 rounded-xl text-[13px] font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-all text-left cursor-pointer"
             >
-              <span>Ganti Password</span>
+              <Icon name="lock" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Ganti Password</span>
             </button>
           )}
 
@@ -271,7 +271,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => handleItemClick(onOpenLogs)}
               className="w-full flex items-center px-4 py-2.5 rounded-xl text-[13px] font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-all text-left cursor-pointer"
             >
-              <span>Logs Sistem</span>
+              <Icon name="activity" className="text-[18px] shrink-0" /><span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto ">Logs Sistem</span>
             </button>
           )}
         </nav>
@@ -279,9 +279,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Footer Side Nav */}
       <div className="border-t border-slate-200 p-3 shrink-0">
-        <div className="px-3.5 py-2.5 flex items-center justify-between text-slate-600 bg-slate-50 rounded-xl border border-slate-200/80">
-          <span className="text-[12px] font-semibold text-slate-700">Logo Sistem</span>
-          <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 font-bold text-emerald-800">
+        <div className="px-1 group-hover:px-3.5 py-2.5 flex items-center justify-center group-hover:justify-between text-slate-600 bg-slate-50 rounded-xl border border-slate-200/80">
+          <span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto  text-[12px] font-semibold text-slate-700">Logo Sistem</span>
+          <span className="sidebar-label opacity-0 w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:opacity-100 group-hover:w-auto  text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 font-bold text-emerald-800">
             Aktif
           </span>
         </div>
@@ -292,7 +292,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   return (
     <>
       {/* Desktop Sidebar */}
-      <aside className="fixed top-0 left-0 h-screen w-64 z-40 bg-white border-r border-slate-200 flex flex-col justify-between hidden md:flex shadow-xs">
+      <aside className="group peer fixed top-0 left-0 h-screen w-16 hover:w-64 focus-within:w-64 z-50 bg-white border-r border-slate-200 flex flex-col justify-between hidden md:flex shadow-xs overflow-hidden transition-[width] duration-300 ease-in-out">
         {renderContent(false)}
       </aside>
 
@@ -306,7 +306,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             aria-label="Tutup Overlay"
           />
           {/* Drawer Box */}
-          <aside className="relative z-10 h-screen w-72 max-w-[85vw] bg-white border-r border-slate-200 flex flex-col justify-between shadow-2xl animate-in slide-in-from-left duration-200">
+          <aside className="group relative z-10 h-screen w-72 max-w-[85vw] bg-white border-r border-slate-200 flex flex-col justify-between shadow-2xl animate-in slide-in-from-left duration-200">
             {renderContent(true)}
           </aside>
         </div>

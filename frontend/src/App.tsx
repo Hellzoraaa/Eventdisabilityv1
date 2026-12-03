@@ -691,7 +691,7 @@ export default function App() {
         onCloseMobile={() => setIsMobileMenuOpen(false)}
       />
 
-      <div className="md:ml-64 flex-1 flex flex-col min-w-0 h-screen h-dvh w-full overflow-hidden">
+      <div className="md:ml-16 peer-hover:md:ml-64 transition-[margin] duration-300 flex-1 flex flex-col min-w-0 h-screen h-dvh w-full overflow-hidden">
         {/* Top Navigation Bar - Always visible and docked */}
         <Header
           activeView={activeView}

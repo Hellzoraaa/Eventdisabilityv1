@@ -3244,8 +3244,8 @@ app.get('/api/bank-soal', async (req, res) => {
 });
 
 // Pertanyaan & pilihan jawaban ditulis lewat editor teks (HTML). Server hanya meloloskan tag format teks dan
-// gaya yang aman (font, ukuran, warna, perataan); script, event handler, tautan, gambar, dll. dibuang.
-const SOAL_ALLOWED_TAGS = new Set(['b', 'strong', 'i', 'em', 'u', 's', 'strike', 'sub', 'sup', 'br', 'p', 'div', 'span', 'ul', 'ol', 'li']);
+// gaya yang aman (font, ukuran, warna, sorotan, perataan); tautan hanya http(s)/mailto yang diloloskan.
+const SOAL_ALLOWED_TAGS = new Set(['b', 'strong', 'i', 'em', 'u', 's', 'strike', 'sub', 'sup', 'br', 'p', 'div', 'span', 'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'blockquote', 'a', 'hr', 'table', 'caption', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th', 'colgroup', 'col']);
 const SOAL_TAG_RE = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:\s+[^\s"'<>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>=`]+))?)*)\s*\/?>/g;
 const SOAL_ATTR_RE = /([^\s"'<>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>=`]+)))?/g;
 
@@ -3259,12 +3259,17 @@ function cleanSoalStyle(raw: string): string {
     const idx = part.indexOf(':');
     if (idx < 0) continue;
     const prop = part.slice(0, idx).trim().toLowerCase();
-    const val = part.slice(idx + 1).trim();
+    const val = part.slice(idx + 1).trim().replace(/\s*!important$/i, '');
     if (!val) continue;
-    if (prop === 'font-family' && /^[\p{L}\p{N} _,"'-]{1,200}$/u.test(val)) out.push(`font-family: ${val}`);
+    if (prop === 'font-family' && /^(?:[\p{L}\p{N} _,"'-]{1,200}|inherit|initial|unset)$/u.test(val)) out.push(`font-family: ${val}`);
     else if (prop === 'font-size' && /^\d{1,3}(\.\d+)?(px|pt|em|rem|%)$/.test(val)) out.push(`font-size: ${val}`);
-    else if (prop === 'color' && /^(#[0-9a-f]{3,8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*(,\s*(0|1|0?\.\d+)\s*)?\)|[a-z]{3,20})$/i.test(val)) out.push(`color: ${val}`);
+    else if ((prop === 'color' || prop === 'background-color') && /^(#[0-9a-f]{3,8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*(,\s*(0|1|0?\.\d+)\s*)?\)|[a-z]{3,20})$/i.test(val)) out.push(`${prop}: ${val}`);
     else if (prop === 'text-align' && /^(left|right|center|justify)$/i.test(val)) out.push(`text-align: ${val.toLowerCase()}`);
+    else if (['border', 'border-top', 'border-right', 'border-bottom', 'border-left'].includes(prop) && /^(?:0|none|(?:\d+(?:\.\d+)?)(?:px|pt|em|rem)\s+(?:solid|dashed|dotted|double)\s+(?:#[0-9a-f]{3,8}|[a-z]{3,20}))$/i.test(val)) out.push(`${prop}: ${val}`);
+    else if (prop === 'border-collapse' && /^(collapse|separate)$/i.test(val)) out.push(`${prop}: ${val}`);
+    else if (prop === 'border-spacing' && /^\d+(?:\.\d+)?(px|pt|em|rem)?$/i.test(val)) out.push(`${prop}: ${val}`);
+    else if (['padding','padding-top','padding-right','padding-bottom','padding-left','width','height','min-width','max-width'].includes(prop) && /^\d+(?:\.\d+)?(px|pt|em|rem|%)?$/.test(val)) out.push(`${prop}: ${val}`);
+    else if (prop === 'vertical-align' && /^(top|middle|bottom|baseline)$/i.test(val)) out.push(`${prop}: ${val}`);
     else if (prop === 'font-weight' && /^(normal|bold|bolder|lighter|[1-9]00)$/i.test(val)) out.push(`font-weight: ${val.toLowerCase()}`);
     else if (prop === 'font-style' && /^(normal|italic|oblique)$/i.test(val)) out.push(`font-style: ${val.toLowerCase()}`);
     else if ((prop === 'text-decoration' || prop === 'text-decoration-line') && /^(none|underline|line-through|underline line-through|line-through underline)$/i.test(val)) out.push(`text-decoration: ${val.toLowerCase()}`);
@@ -3300,9 +3305,15 @@ function sanitizeSoalHtml(value: unknown): string {
       }
     }
     if (!SOAL_ALLOWED_TAGS.has(tag)) continue;
-    if (closing) { if (tag !== 'br') out += `</${tag}>`; continue; }
+    if (closing) { if (tag !== 'br' && tag !== 'hr') out += `</${tag}>`; continue; }
     const style = attrs.style ? cleanSoalStyle(attrs.style) : '';
-    out += style ? `<${tag} style="${style.replace(/"/g, '&quot;')}">` : `<${tag}>`;
+    const href = tag === 'a' ? decodeBasicEntities(attrs.href || '') : '';
+    const safeHref = /^(https?:\/\/|mailto:)/i.test(href) ? ` href="${href.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"` : '';
+    const styleAttr = style ? ` style="${style.replace(/"/g, '&quot;')}"` : '';
+    const tableAttrs = ['td', 'th'].includes(tag)
+      ? ['colspan', 'rowspan'].filter(k => /^\d{1,2}$/.test(attrs[k] || '')).map(k => ` ${k}="${Math.max(1, Math.min(50, Number(attrs[k])))}"`).join('')
+      : tag === 'table' ? ['border', 'cellpadding', 'cellspacing', 'width'].filter(k => /^\d{1,4}(%|px)?$/.test(attrs[k] || '')).map(k => ` ${k}="${attrs[k]}"`).join('') : '';
+    out += `<${tag}${safeHref}${styleAttr}${tableAttrs}>`;
   }
   out += textPart(html.slice(last));
   return out.trim();

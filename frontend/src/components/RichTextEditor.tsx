@@ -1,11 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlignCenter, AlignLeft, AlignRight, Bold, Italic, List, ListOrdered, Redo2,
-  RemoveFormatting, Subscript, Superscript, Underline, Undo2, Upload, X,
+  AlignCenter, AlignLeft, AlignRight, Bold, Italic, List, ListOrdered, Redo2, Menu, ChevronDown,
+  RemoveFormatting, Subscript, Superscript, Underline, Undo2, Upload, X, Quote, Link2, Unlink, Minus, Table2,
 } from 'lucide-react';
 import { FONT_ACCEPT, FONT_MAX_MB, fontFamilyFromFileName, isFontFile } from '../utils/articleFonts.ts';
 import { SYSTEM_FONTS, fontFamilyCss, useUploadedFonts } from '../utils/useUploadedFonts.ts';
-import { isRichEmpty, normalizeStoredHtml, sanitizeRichHtml } from '../utils/richText.ts';
+import { isRichEmpty, sanitizeRichHtml, sanitizePastedHtml, renderRichHtml } from '../utils/richText.ts';
 
 /**
  * Satu toolbar untuk banyak kolom (seperti keyboard HP):
@@ -107,6 +107,7 @@ export const RichToolbar: React.FC<{ className?: string }> = ({ className = '' }
   const disabled = !activeLabel;
 
   const [panelOpen, setPanelOpen] = useState(false);
+  const [toolbarCollapsed, setToolbarCollapsed] = useState(false);
   const [fontFile, setFontFile] = useState<File | null>(null);
   const [fontName, setFontName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -114,6 +115,22 @@ export const RichToolbar: React.FC<{ className?: string }> = ({ className = '' }
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const run = (command: string, arg?: string) => withActive(() => { document.execCommand(command, false, arg); });
+  const insertTable = () => {
+    const rows = Math.max(1, Math.min(20, Number(window.prompt('Jumlah baris tabel:', '2')) || 2));
+    const cols = Math.max(1, Math.min(12, Number(window.prompt('Jumlah kolom tabel:', '2')) || 2));
+    const cells = Array.from({ length: rows }, () => `<tr>${Array.from({ length: cols }, () => '<td style=\"border:1px solid #94a3b8;padding:8px;vertical-align:top\"><br></td>').join('')}</tr>`).join('');
+    withActive(() => document.execCommand('insertHTML', false, `<table style=\"width:100%;border-collapse:collapse;margin:10px 0\"><tbody>${cells}</tbody></table><p><br></p>`));
+  };
+
+  const addLink = () => {
+    const url = window.prompt('Masukkan URL tautan (https://...)')?.trim();
+    if (!url) return;
+    try {
+      const parsed = new URL(url);
+      if (!['http:', 'https:', 'mailto:'].includes(parsed.protocol)) throw new Error('invalid');
+      run('createLink', url);
+    } catch { window.alert('Tautan tidak valid. Gunakan https://, http://, atau mailto:.'); }
+  };
 
   const applyFont = (family: string) => {
     if (!family) return;
@@ -178,8 +195,11 @@ export const RichToolbar: React.FC<{ className?: string }> = ({ className = '' }
   const sep = <span aria-hidden="true" className="mx-0.5 h-5 w-px bg-slate-300" />;
 
   return (
-    <div className={`rounded-xl border border-slate-200 bg-slate-50 shadow-sm ${className}`}>
-      <div role="toolbar" aria-label="Format teks" className="flex flex-wrap items-center gap-1 p-1.5">
+    <div className={`sticky top-2 z-40 rounded-xl border border-slate-200 bg-slate-50 shadow-sm ${className}`}>
+      <div role="toolbar" aria-label="Format teks" className={`flex flex-wrap items-center gap-1 rounded-t-xl border-b border-slate-200 bg-slate-50 p-1.5 ${toolbarCollapsed ? 'max-h-14 overflow-hidden' : ''}`}>
+        <button type="button" title={toolbarCollapsed ? "Tampilkan toolbar lengkap" : "Ringkas toolbar"} aria-label={toolbarCollapsed ? "Tampilkan toolbar lengkap" : "Ringkas toolbar"} aria-expanded={!toolbarCollapsed} onMouseDown={keep} onClick={() => setToolbarCollapsed((v) => !v)} className={btnCls}>
+          <Menu aria-hidden="true" className="h-4 w-4" /><ChevronDown aria-hidden="true" className="h-3 w-3 -ml-1" />
+        </button>
         <select aria-label="Jenis font" disabled={disabled} value="" onChange={(e) => applyFont(e.target.value)} className={selectCls}>
           <option value="">Font</option>
           <optgroup label="Bawaan">
@@ -190,6 +210,9 @@ export const RichToolbar: React.FC<{ className?: string }> = ({ className = '' }
               {uploaded.map((f) => <option key={f.id} value={f.family}>{f.family}</option>)}
             </optgroup>
           )}
+        </select>
+        <select aria-label="Gaya paragraf" disabled={disabled} defaultValue="p" onChange={(e) => run('formatBlock', e.target.value)} className={selectCls}>
+          <option value="p">Paragraf</option><option value="h1">Heading 1</option><option value="h2">Heading 2</option><option value="h3">Heading 3</option><option value="blockquote">Kutipan</option>
         </select>
         <select aria-label="Ukuran font" disabled={disabled} value="" onChange={(e) => applySize(Number(e.target.value))} className={selectCls}>
           <option value="">Ukuran</option>
@@ -207,6 +230,17 @@ export const RichToolbar: React.FC<{ className?: string }> = ({ className = '' }
         {tool('Rata kanan', AlignRight, () => run('justifyRight'))}
         {tool('Daftar bullet', List, () => run('insertUnorderedList'))}
         {tool('Daftar nomor', ListOrdered, () => run('insertOrderedList'))}
+        {tool('Kutipan', Quote, () => run('formatBlock', 'blockquote'))}
+        {tool('Sisipkan tabel', Table2, insertTable)}
+        {tool('Sisipkan tautan', Link2, addLink)}
+        {tool('Hapus tautan', Unlink, () => run('unlink'))}
+        {tool('Garis horizontal', Minus, () => run('insertHorizontalRule'))}
+        <label title="Warna teks" className="inline-flex h-9 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-[11px] text-slate-600">
+          A <input aria-label="Warna teks" type="color" defaultValue="#1e293b" onChange={(e) => run('foreColor', e.target.value)} className="h-5 w-5 cursor-pointer border-0 bg-transparent p-0" />
+        </label>
+        <label title="Warna sorotan" className="inline-flex h-9 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-[11px] text-slate-600">
+          <span className="bg-yellow-200 px-1">Sorot</span><input aria-label="Warna sorotan" type="color" defaultValue="#fff2a8" onChange={(e) => run('hiliteColor', e.target.value)} className="h-5 w-5 cursor-pointer border-0 bg-transparent p-0" />
+        </label>
         {sep}
         {tool('Hapus format', RemoveFormatting, () => run('removeFormat'))}
         {tool('Urungkan', Undo2, () => run('undo'))}
@@ -282,7 +316,7 @@ export const RichField: React.FC<FieldProps> = ({ id, label, value, onChange, pl
   useEffect(() => {
     const el = ref.current;
     if (!el || value === lastEmitted.current) return;
-    el.innerHTML = sanitizeRichHtml(normalizeStoredHtml(value));
+    el.innerHTML = renderRichHtml(value);
     lastEmitted.current = value;
     setEmpty(isRichEmpty(value));
   }, [value]);
@@ -300,9 +334,18 @@ export const RichField: React.FC<FieldProps> = ({ id, label, value, onChange, pl
   const activate = () => { if (ref.current) register({ el: ref.current, emit, label }); };
 
   const onPaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
-    // Tempel sebagai teks polos agar format dari Word / web tidak ikut masuk.
+    // Pertahankan format clipboard Word (font-family, ukuran, warna, bold, paragraf).
+    // HTML disanitasi terlebih dahulu agar markup aktif/berbahaya tidak ikut ditempel.
     e.preventDefault();
-    document.execCommand('insertText', false, e.clipboardData.getData('text/plain'));
+    const clipboardHtml = e.clipboardData.getData('text/html');
+    const clipboardText = e.clipboardData.getData('text/plain');
+    const safeHtml = clipboardHtml ? sanitizePastedHtml(clipboardHtml) : '';
+    if (safeHtml && safeHtml.trim()) {
+      document.execCommand('insertHTML', false, safeHtml);
+    } else {
+      document.execCommand('insertText', false, clipboardText);
+    }
+    emit();
   };
 
   return (
@@ -323,8 +366,8 @@ export const RichField: React.FC<FieldProps> = ({ id, label, value, onChange, pl
         onInput={emit}
         onBlur={emit}
         onPaste={onPaste}
-        style={{ minHeight }}
-        className="rich-content w-full overflow-auto rounded-xl px-3.5 py-2.5 text-[13px] text-slate-900 focus:outline-none"
+        style={{ minHeight, lineHeight: 1.7 }}
+        className="rich-content w-full overflow-auto rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none [&_table]:w-full [&_table]:border-collapse [&_table]:my-3 [&_td]:border [&_td]:border-slate-400 [&_td]:p-2 [&_th]:border [&_th]:border-slate-400 [&_th]:bg-slate-100 [&_th]:p-2 [&_h1]:my-2 [&_h1]:text-2xl [&_h1]:font-bold [&_h2]:my-2 [&_h2]:text-xl [&_h2]:font-bold [&_h3]:my-2 [&_h3]:text-lg [&_h3]:font-semibold [&_blockquote]:border-l-4 [&_blockquote]:border-slate-300 [&_blockquote]:pl-3 [&_blockquote]:italic [&_a]:text-blue-700 [&_a]:underline"
       />
     </div>
   );

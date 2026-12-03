@@ -89,6 +89,9 @@ code, kbd, samp, pre, .font-mono {
 .rich-content sup { vertical-align: super; font-size: smaller; }
 .rich-content ul { list-style: disc; margin: 0.25em 0; padding-left: 1.4em; }
 .rich-content ol { list-style: decimal; margin: 0.25em 0; padding-left: 1.4em; }
+.rich-content table { width: 100%; border-collapse: collapse; margin: 0.75em 0; }
+.rich-content td, .rich-content th { border: 1px solid #94a3b8; padding: 6px 8px; vertical-align: top; }
+.rich-content th { background: #f1f5f9; font-weight: 700; }
 
 /* ---- Menu navigasi publik: dapat digulir tanpa memotong submenu ---- */
 .pub-mobile-nav-scroll {
