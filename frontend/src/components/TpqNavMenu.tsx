@@ -103,7 +103,7 @@ export const TpqNavMenu: React.FC<Props> = ({
   onSelect,
   onNavigate,
   className = '',
-  label = 'Pendidikan',
+  label = 'Pembelajaran',
 }) => {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);

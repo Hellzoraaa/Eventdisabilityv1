@@ -176,7 +176,7 @@ export const ArticlesPage: React.FC<ArticlesPageProps> = ({ slug, jenis = null, 
   const next = idx >= 0 && idx < allArticles.length - 1 ? allArticles[idx + 1] : null;
 
   const sectionTitle = [
-    id ? 'Artikel' : 'Articles',
+    id ? 'Materi' : 'Articles',
     jenis ? JENIS_LABEL[jenis] : '',
     bagian ? BAGIAN_LABEL[bagian] : '',
   ].filter(Boolean).join(' - ');
@@ -201,7 +201,7 @@ export const ArticlesPage: React.FC<ArticlesPageProps> = ({ slug, jenis = null, 
           <nav aria-label="Breadcrumb" className="max-w-[1280px] mx-auto px-4 sm:px-6 py-3.5 flex items-center gap-2 text-[14px] text-slate-500">
             <a href="#" className="hover:text-[#006316]">{id ? 'Beranda' : 'Home'}</a>
             <Icon name="chevron-right" className="text-[14px]" />
-            <a href={articleHref()} className={jenis ? 'hover:text-[#006316]' : 'text-slate-900 font-medium'}>{id ? 'Artikel' : 'Articles'}</a>
+            <a href={articleHref()} className={jenis ? 'hover:text-[#006316]' : 'text-slate-900 font-medium'}>{id ? 'Materi' : 'Articles'}</a>
             {jenis && (<><Icon name="chevron-right" className="text-[14px]" /><span className="text-slate-900 font-medium">{JENIS_LABEL[jenis]}</span></>)}
           </nav>
         </div>
@@ -215,7 +215,7 @@ export const ArticlesPage: React.FC<ArticlesPageProps> = ({ slug, jenis = null, 
               <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-[12px] text-slate-500 mb-5">
                 <a href="#" className="hover:text-[#006316]">{id ? 'Beranda' : 'Home'}</a>
                 <span>/</span>
-                <a href={articleHref()} className="hover:text-[#006316]">{id ? 'Artikel' : 'Articles'}</a>
+                <a href={articleHref()} className="hover:text-[#006316]">{id ? 'Materi' : 'Articles'}</a>
                 {article.jenis !== 'umum' && (
                   <>
                     <span>/</span>
@@ -324,8 +324,8 @@ export const ArticlesPage: React.FC<ArticlesPageProps> = ({ slug, jenis = null, 
             <header className="mb-6">
               <h1 className="article-serif text-[32px] sm:text-[44px] font-bold text-slate-900 tracking-tight leading-tight">
                 {jenis
-                  ? `${id ? 'Artikel' : 'Articles'} ${JENIS_LABEL[jenis]}${bagian ? ` - ${BAGIAN_LABEL[bagian]}` : ''}`
-                  : id ? 'Semua Artikel' : 'All Articles'}
+                  ? `${id ? 'Materi' : 'Articles'} ${JENIS_LABEL[jenis]}${bagian ? ` - ${BAGIAN_LABEL[bagian]}` : ''}`
+                  : id ? 'Semua Materi' : 'All Articles'}
               </h1>
               {bagian !== 'kosa-isyarat' && (
                 <p className="text-[14px] text-slate-500 mt-3">

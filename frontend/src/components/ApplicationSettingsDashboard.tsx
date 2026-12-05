@@ -33,7 +33,24 @@ const DEFAULT_SETTINGS: ApplicationSettings = {
   headerBgImage: '/header-bg-islamic.svg',
   headerBgOverlay: 'dark',
   logoContainerBg: 'white',
+  heroTitleLine1: 'PUSAT LAYANAN INFORMASI',
+  heroTitleLine2: "AL-QUR'AN BAGI DISABILITAS",
+  aboutHeading: "PUSAT LAYANAN INFORMASI AL-QUR'AN BAGI DISABILITAS",
+  aboutDescription:
+    "Mendorong Pemetaan Akses Pembelajaran Al-Qur'an yang Inklusif Melalui Kolaborasi, Integrasi Data, dan Penguatan Ekosistem Pembelajaran Bagi Semua Kalangan.",
+  visiText: '',
+  misiText: '',
 };
+
+const DEFAULT_VISI_TEXT =
+  "Mewujudkan ekosistem pembelajaran Al-Qur’an yang inklusif, mudah diakses, dan terintegrasi bagi semua kalangan.";
+const DEFAULT_MISI_TEXT = [
+  "Memperluas akses informasi dan jangkauan pembelajaran Al-Qur’an Braille dan Isyarat.",
+  "Menghubungkan peserta dengan mitra, sekolah, dan komunitas penyelenggara pelatihan.",
+  "Mengintegrasikan data dan memetakan persebaran kegiatan pembelajaran Al-Qur’an inklusif.",
+  "Menyediakan materi, perangkat evaluasi, dan sarana pendukung pembelajaran serta perlombaan Al-Qur’an inklusif.",
+  "Mendorong koordinasi dan standardisasi penyelenggaraan kegiatan Al-Qur’an inklusif secara berkelanjutan.",
+].join('\n');
 
 const MAX_LOGO_SIZE = 600;
 const MAX_FAVICON_SIZE = 128;
@@ -197,6 +214,26 @@ const normalizeSettings = (
     logoContainerBg:
       settings?.logoContainerBg ||
       DEFAULT_SETTINGS.logoContainerBg,
+
+    heroTitleLine1:
+      settings?.heroTitleLine1 ||
+      DEFAULT_SETTINGS.heroTitleLine1,
+
+    heroTitleLine2:
+      settings?.heroTitleLine2 ||
+      DEFAULT_SETTINGS.heroTitleLine2,
+
+    aboutHeading:
+      settings?.aboutHeading ||
+      DEFAULT_SETTINGS.aboutHeading,
+
+    aboutDescription:
+      settings?.aboutDescription ||
+      DEFAULT_SETTINGS.aboutDescription,
+
+    visiText: settings?.visiText || DEFAULT_VISI_TEXT,
+
+    misiText: settings?.misiText || DEFAULT_MISI_TEXT,
   };
 };
 
@@ -471,6 +508,26 @@ const ApplicationSettingsDashboard: React.FC<
 
         logoContainerBg:
           formData.logoContainerBg || 'white',
+
+        heroTitleLine1:
+          formData.heroTitleLine1?.trim() ||
+          DEFAULT_SETTINGS.heroTitleLine1,
+
+        heroTitleLine2:
+          formData.heroTitleLine2?.trim() ||
+          DEFAULT_SETTINGS.heroTitleLine2,
+
+        aboutHeading:
+          formData.aboutHeading?.trim() ||
+          DEFAULT_SETTINGS.aboutHeading,
+
+        aboutDescription:
+          formData.aboutDescription?.trim() ||
+          DEFAULT_SETTINGS.aboutDescription,
+
+        visiText: formData.visiText?.trim() || DEFAULT_VISI_TEXT,
+
+        misiText: formData.misiText?.trim() || DEFAULT_MISI_TEXT,
 
         updatedAt: new Date().toISOString(),
 
@@ -1483,6 +1540,171 @@ const ApplicationSettingsDashboard: React.FC<
                   </button>
                 ))}
               </div>
+            </div>
+          </div>
+        </section>
+
+        {/* ==================================================== */}
+        {/* TEKS HALAMAN DEPAN */}
+        {/* ==================================================== */}
+
+        <section className="rounded-2xl border border-gray-200 bg-white shadow-sm xl:col-span-2">
+          <div className="border-b border-gray-100 px-5 py-4">
+            <h2 className="font-bold text-gray-800">
+              Teks Halaman Depan
+            </h2>
+
+            <p className="text-xs text-gray-500">
+              Ubah teks judul pada bagian 1, 2, dan 3 di halaman depan website.
+              Kosongkan kolom lalu simpan untuk memakai teks bawaan.
+            </p>
+          </div>
+
+          <div className="space-y-6 p-5">
+            {/* Bagian 1 */}
+            <div className="space-y-3">
+              <p className="text-sm font-bold text-gray-800">
+                Bagian 1 – Judul utama (banner paling atas)
+              </p>
+
+              <div>
+                <label
+                  htmlFor="hero-title-line-1"
+                  className="mb-1.5 block text-sm font-semibold text-gray-700"
+                >
+                  Baris 1 (warna putih)
+                </label>
+
+                <input
+                  id="hero-title-line-1"
+                  type="text"
+                  value={formData.heroTitleLine1 || ''}
+                  onChange={(event) =>
+                    updateField('heroTitleLine1', event.target.value)
+                  }
+                  className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="hero-title-line-2"
+                  className="mb-1.5 block text-sm font-semibold text-gray-700"
+                >
+                  Baris 2 (warna kuning)
+                </label>
+
+                <input
+                  id="hero-title-line-2"
+                  type="text"
+                  value={formData.heroTitleLine2 || ''}
+                  onChange={(event) =>
+                    updateField('heroTitleLine2', event.target.value)
+                  }
+                  className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                />
+              </div>
+            </div>
+
+            {/* Bagian 2 */}
+            <div>
+              <label
+                htmlFor="about-heading"
+                className="mb-1.5 block text-sm font-bold text-gray-800"
+              >
+                Bagian 2 – Judul bagian hijau di bawah banner
+              </label>
+
+              <textarea
+                id="about-heading"
+                rows={2}
+                value={formData.aboutHeading || ''}
+                onChange={(event) =>
+                  updateField('aboutHeading', event.target.value)
+                }
+                className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
+
+            {/* Bagian 3 */}
+            <div>
+              <label
+                htmlFor="about-description"
+                className="mb-1.5 block text-sm font-bold text-gray-800"
+              >
+                Bagian 3 – Paragraf di samping judul bagian 2
+              </label>
+
+              <textarea
+                id="about-description"
+                rows={4}
+                value={formData.aboutDescription || ''}
+                onChange={(event) =>
+                  updateField('aboutDescription', event.target.value)
+                }
+                className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* ==================================================== */}
+        {/* VISI & MISI */}
+        {/* ==================================================== */}
+
+        <section className="rounded-2xl border border-gray-200 bg-white shadow-sm xl:col-span-2">
+          <div className="border-b border-gray-100 px-5 py-4">
+            <h2 className="font-bold text-gray-800">
+              Visi Kami &amp; Misi Kami
+            </h2>
+
+            <p className="text-xs text-gray-500">
+              Teks yang tampil pada kartu Visi Kami dan Misi Kami di halaman depan.
+              Kosongkan kolom lalu simpan untuk memakai teks bawaan.
+            </p>
+          </div>
+
+          <div className="space-y-6 p-5">
+            <div>
+              <label
+                htmlFor="visi-text"
+                className="mb-1.5 block text-sm font-bold text-gray-800"
+              >
+                Visi Kami
+              </label>
+
+              <textarea
+                id="visi-text"
+                rows={3}
+                value={formData.visiText || ''}
+                onChange={(event) =>
+                  updateField('visiText', event.target.value)
+                }
+                className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="misi-text"
+                className="mb-1.5 block text-sm font-bold text-gray-800"
+              >
+                Misi Kami
+              </label>
+
+              <textarea
+                id="misi-text"
+                rows={7}
+                value={formData.misiText || ''}
+                onChange={(event) =>
+                  updateField('misiText', event.target.value)
+                }
+                className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+              />
+
+              <p className="mt-1.5 text-xs text-gray-500">
+                Tulis satu misi per baris. Nomor urut (1, 2, 3, ...) ditambahkan otomatis di halaman depan.
+              </p>
             </div>
           </div>
         </section>

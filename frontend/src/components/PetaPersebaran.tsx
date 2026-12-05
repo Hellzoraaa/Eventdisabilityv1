@@ -14,6 +14,9 @@ import { isTPQMapId } from './TPQHomeSection.tsx';
 
 // Warna penanda peta: Pendidikan = biru, Event = hijau.
 const MAP_COLOR_PENDIDIKAN = '#2563eb';
+
+/** Batas wilayah Indonesia (Sabang sampai Merauke) untuk tampilan awal peta. */
+const INDONESIA_BOUNDS: L.LatLngBoundsExpression = [[-11.2, 94.8], [6.3, 141.2]];
 const MAP_COLOR_EVENT = '#16a34a';
 
 // Buka Google Maps dengan petunjuk arah menuju lokasi event/pendidikan.
@@ -506,12 +509,55 @@ export const PetaPersebaran: React.FC<PetaPersebaranProps> = ({
       markersGroup.addLayer(marker);
     });
 
-    // Auto fit bounds if filtered items exist
-    if (filteredEvents.length > 0) {
-      const bounds = L.latLngBounds(filteredEvents.map(e => [e.latitude, e.longitude]));
-      mapInstanceRef.current.fitBounds(bounds, { padding: [40, 40], maxZoom: 13 });
-    }
   }, [filteredEvents, activeMasterDisabilities, onOpenEventDetail]);
+
+  const hasActiveFilter =
+    selectedCategory !== 'all' ||
+    selectedJenis !== 'all' ||
+    selectedProvince !== 'all' ||
+    selectedCity !== 'all' ||
+    searchQuery.trim() !== '';
+
+  // Tampilan peta: tanpa filter = seluruh Indonesia; saat user memfilter = zoom ke hasil filter.
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+    if (hasActiveFilter && filteredEvents.length > 0) {
+      const bounds = L.latLngBounds(filteredEvents.map(e => [e.latitude, e.longitude]));
+      map.fitBounds(bounds, { padding: [40, 40], maxZoom: 13 });
+    } else {
+      map.fitBounds(INDONESIA_BOUNDS, { animate: false });
+    }
+  }, [filteredEvents, hasActiveFilter]);
+
+  // Saat user bergulir ke bagian peta, peta otomatis kembali menampilkan seluruh Indonesia.
+  useEffect(() => {
+    const el = mapContainerRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    let wasOutside = true;
+    const observer = new IntersectionObserver(
+      entries => {
+        const entry = entries[0];
+        if (!entry) return;
+        if (entry.intersectionRatio >= 0.4) {
+          if (wasOutside) {
+            wasOutside = false;
+            const map = mapInstanceRef.current;
+            if (map) {
+              map.invalidateSize();
+              map.closePopup();
+              map.fitBounds(INDONESIA_BOUNDS, { animate: true, duration: 1 });
+            }
+          }
+        } else if (entry.intersectionRatio === 0) {
+          wasOutside = true;
+        }
+      },
+      { threshold: [0, 0.4] }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   const handleSelectEventCard = (ev: TrainingProposal) => {
     setSelectedEventId(ev.id);
@@ -604,8 +650,8 @@ export const PetaPersebaran: React.FC<PetaPersebaranProps> = ({
 
           {([
             { key: 'all', label: 'Semua', color: '#006316', count: jenisCounts.all },
-            { key: 'tpq', label: 'Pendidikan TPQ', color: '#006316', count: jenisCounts.tpq },
-            { key: 'event', label: 'Event Pelatihan', color: '#006316', count: jenisCounts.event },
+            { key: 'tpq', label: 'Pembelajaran', color: '#006316', count: jenisCounts.tpq },
+            { key: 'event', label: 'Kegiatan', color: '#006316', count: jenisCounts.event },
           ] as const).map(opt => {
             const isSelected = selectedJenis === opt.key;
             return (
@@ -670,7 +716,7 @@ export const PetaPersebaran: React.FC<PetaPersebaranProps> = ({
         <div className="w-full space-y-3.5">
           <div className="flex items-center justify-between pb-1">
             <span className="text-[13px] font-extrabold text-slate-800">
-              Daftar Event & Pendidikan ({filteredEvents.length})
+              Daftar Kegiatan & Pembelajaran ({filteredEvents.length})
             </span>
             <span className="text-[11px] text-slate-500">
               Klik kartu untuk sorot titik

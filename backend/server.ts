@@ -1265,6 +1265,12 @@ const DEFAULT_APP_SETTINGS: ApplicationSettings = {
   headerBgImage: '',
   headerBgOverlay: 'dark',
   logoContainerBg: 'white',
+  heroTitleLine1: 'PUSAT LAYANAN INFORMASI',
+  heroTitleLine2: "AL-QUR'AN BAGI DISABILITAS",
+  aboutHeading: "PUSAT LAYANAN INFORMASI AL-QUR'AN BAGI DISABILITAS",
+  visiText: "Mewujudkan ekosistem pembelajaran Al-Qur’an yang inklusif, mudah diakses, dan terintegrasi bagi semua kalangan.",
+  misiText: "Memperluas akses informasi dan jangkauan pembelajaran Al-Qur’an Braille dan Isyarat.\nMenghubungkan peserta dengan mitra, sekolah, dan komunitas penyelenggara pelatihan.\nMengintegrasikan data dan memetakan persebaran kegiatan pembelajaran Al-Qur’an inklusif.\nMenyediakan materi, perangkat evaluasi, dan sarana pendukung pembelajaran serta perlombaan Al-Qur’an inklusif.\nMendorong koordinasi dan standardisasi penyelenggaraan kegiatan Al-Qur’an inklusif secara berkelanjutan.",
+  aboutDescription: "Mendorong Pemetaan Akses Pembelajaran Al-Qur'an yang Inklusif Melalui Kolaborasi, Integrasi Data, dan Penguatan Ekosistem Pembelajaran Bagi Semua Kalangan.",
   updatedAt: new Date().toISOString(),
   updatedBy: 'Super Administrator',
 };
@@ -1284,18 +1290,50 @@ function mapDbAppSettings(row: any): ApplicationSettings {
     headerBgImage: row.header_bg_image ?? DEFAULT_APP_SETTINGS.headerBgImage,
     headerBgOverlay: row.header_bg_overlay ?? DEFAULT_APP_SETTINGS.headerBgOverlay,
     logoContainerBg: row.logo_container_bg ?? DEFAULT_APP_SETTINGS.logoContainerBg,
+    heroTitleLine1: row.hero_title_line1 || DEFAULT_APP_SETTINGS.heroTitleLine1,
+    heroTitleLine2: row.hero_title_line2 || DEFAULT_APP_SETTINGS.heroTitleLine2,
+    aboutHeading: row.about_heading || DEFAULT_APP_SETTINGS.aboutHeading,
+    aboutDescription: row.about_description || DEFAULT_APP_SETTINGS.aboutDescription,
+    visiText: row.visi_text || DEFAULT_APP_SETTINGS.visiText,
+    misiText: row.misi_text || DEFAULT_APP_SETTINGS.misiText,
     updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : DEFAULT_APP_SETTINGS.updatedAt,
     updatedBy: row.updated_by ?? DEFAULT_APP_SETTINGS.updatedBy,
   };
 }
 
+let appSettingsTextColumnsReady = false;
+async function ensureAppSettingsTextColumns(pool: any) {
+  if (appSettingsTextColumnsReady) return;
+  const columns: Array<[string, string]> = [
+    ['hero_title_line1', 'varchar(255)'],
+    ['hero_title_line2', 'varchar(255)'],
+    ['about_heading', 'text'],
+    ['about_description', 'text'],
+    ['visi_text', 'text'],
+    ['misi_text', 'text'],
+  ];
+  for (const [name, type] of columns) {
+    const [found] = await pool.query(
+      "SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'application_settings' AND COLUMN_NAME = ?",
+      [name]
+    );
+    if (!Number((found as any[])[0]?.n)) {
+      await pool.query(`ALTER TABLE application_settings ADD COLUMN ${name} ${type} COLLATE utf8mb4_unicode_ci DEFAULT NULL`);
+    }
+  }
+  appSettingsTextColumnsReady = true;
+}
+
 app.get('/api/app-settings', async (req, res) => {
   try {
     const pool = await getPool();
+    await ensureAppSettingsTextColumns(pool);
     const [rows] = await pool.query(
       `SELECT application_name, logo, favicon, topbar_color, primary_color, secondary_color,
               accent_color, public_role_label, institution_subtitle, logo_size,
-              header_bg_image, header_bg_overlay, logo_container_bg, updated_by, updated_at
+              header_bg_image, header_bg_overlay, logo_container_bg, updated_by, updated_at,
+              hero_title_line1, hero_title_line2, about_heading, about_description,
+              visi_text, misi_text
        FROM application_settings WHERE setting_key='global_config' LIMIT 1`
     );
     const settings = Array.isArray(rows) && rows.length ? mapDbAppSettings(rows[0]) : DEFAULT_APP_SETTINGS;
@@ -1313,6 +1351,7 @@ app.post('/api/app-settings', async (req, res) => {
     if (!applicationName) return res.status(400).json({ error: 'Nama aplikasi wajib diisi.' });
 
     const pool = await getPool();
+    await ensureAppSettingsTextColumns(pool);
     const values = [
       applicationName,
       body.logo ?? DEFAULT_APP_SETTINGS.logo,
@@ -1328,14 +1367,21 @@ app.post('/api/app-settings', async (req, res) => {
       body.headerBgOverlay ?? DEFAULT_APP_SETTINGS.headerBgOverlay,
       body.logoContainerBg ?? DEFAULT_APP_SETTINGS.logoContainerBg,
       body.updatedBy ?? 'Super Administrator',
+      String(body.heroTitleLine1 ?? '').trim().slice(0, 255) || null,
+      String(body.heroTitleLine2 ?? '').trim().slice(0, 255) || null,
+      String(body.aboutHeading ?? '').trim().slice(0, 1000) || null,
+      String(body.aboutDescription ?? '').trim().slice(0, 4000) || null,
+      String(body.visiText ?? '').trim().slice(0, 2000) || null,
+      String(body.misiText ?? '').trim().slice(0, 6000) || null,
     ];
 
     await pool.query(
       `INSERT INTO application_settings
         (setting_key, application_name, logo, favicon, topbar_color, primary_color, secondary_color,
          accent_color, public_role_label, institution_subtitle, logo_size, header_bg_image,
-         header_bg_overlay, logo_container_bg, updated_by)
-       VALUES ('global_config', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         header_bg_overlay, logo_container_bg, updated_by,
+         hero_title_line1, hero_title_line2, about_heading, about_description, visi_text, misi_text)
+       VALUES ('global_config', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE
         application_name=VALUES(application_name), logo=VALUES(logo), favicon=VALUES(favicon),
         topbar_color=VALUES(topbar_color), primary_color=VALUES(primary_color),
@@ -1343,14 +1389,20 @@ app.post('/api/app-settings', async (req, res) => {
         public_role_label=VALUES(public_role_label), institution_subtitle=VALUES(institution_subtitle),
         logo_size=VALUES(logo_size), header_bg_image=VALUES(header_bg_image),
         header_bg_overlay=VALUES(header_bg_overlay), logo_container_bg=VALUES(logo_container_bg),
-        updated_by=VALUES(updated_by), updated_at=CURRENT_TIMESTAMP`,
+        updated_by=VALUES(updated_by),
+        hero_title_line1=VALUES(hero_title_line1), hero_title_line2=VALUES(hero_title_line2),
+        about_heading=VALUES(about_heading), about_description=VALUES(about_description),
+        visi_text=VALUES(visi_text), misi_text=VALUES(misi_text),
+        updated_at=CURRENT_TIMESTAMP`,
       values
     );
 
     const [rows] = await pool.query(
       `SELECT application_name, logo, favicon, topbar_color, primary_color, secondary_color,
               accent_color, public_role_label, institution_subtitle, logo_size,
-              header_bg_image, header_bg_overlay, logo_container_bg, updated_by, updated_at
+              header_bg_image, header_bg_overlay, logo_container_bg, updated_by, updated_at,
+              hero_title_line1, hero_title_line2, about_heading, about_description,
+              visi_text, misi_text
        FROM application_settings WHERE setting_key='global_config' LIMIT 1`
     );
     const settings = Array.isArray(rows) && rows.length ? mapDbAppSettings(rows[0]) : DEFAULT_APP_SETTINGS;

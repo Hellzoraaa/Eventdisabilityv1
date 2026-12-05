@@ -720,13 +720,13 @@ export const TPQHomeSection: React.FC<TPQHomeSectionProps> = ({ programs, onOpen
     <section id="program-tpq" className="py-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full border-t border-slate-100 scroll-mt-12">
       <div className="mb-6">
         <span className="text-[11px] font-extrabold uppercase tracking-widest text-emerald-700 block mb-1">
-          PENDIDIKAN TPQ AL-QUR’AN DISABILITAS
+          PEMBELAJARAN AL-QUR’AN INKLUSIF
         </span>
         <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 mb-2">
-          Katalog Pendidikan
+          Katalog Pembelajaran
         </h2>
         <p className="text-[14px] text-slate-600 max-w-3xl">
-          Program belajar Al-Qur’an yang dirancang untuk sahabat tuli dan tuli.
+          Program pembelajaran Al-Qur’an yang dirancang untuk sahabat tuli dan disabilitas netra.
         </p>
       </div>
 

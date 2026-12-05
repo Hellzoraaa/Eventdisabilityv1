@@ -187,6 +187,16 @@ const catatKunjungan = async (): Promise<void> => {
 };
 
 // Kartu statistik dengan angka yang menghitung naik dari 0
+const DEFAULT_VISI_TEXT =
+  "Mewujudkan ekosistem pembelajaran Al-Qur’an yang inklusif, mudah diakses, dan terintegrasi bagi semua kalangan.";
+const DEFAULT_MISI_TEXT = [
+  "Memperluas akses informasi dan jangkauan pembelajaran Al-Qur’an Braille dan Isyarat.",
+  "Menghubungkan peserta dengan mitra, sekolah, dan komunitas penyelenggara pelatihan.",
+  "Mengintegrasikan data dan memetakan persebaran kegiatan pembelajaran Al-Qur’an inklusif.",
+  "Menyediakan materi, perangkat evaluasi, dan sarana pendukung pembelajaran serta perlombaan Al-Qur’an inklusif.",
+  "Mendorong koordinasi dan standardisasi penyelenggaraan kegiatan Al-Qur’an inklusif secara berkelanjutan.",
+].join('\n');
+
 const StatCard: React.FC<{ value: number; label: string; className?: string }> = ({ value, label, className = '' }) => (
   <div className={`bg-white border border-[#DCE8DE] rounded-2xl p-6 text-center shadow-sm ${className}`}>
     <AnimatedCounter
@@ -374,7 +384,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
   const [contactName, setContactName] = useState('');
   const [contactEmail, setContactEmail] = useState('');
   const [contactPhone, setContactPhone] = useState('');
-  const [contactTopic, setContactTopic] = useState('Informasi Pendaftaran Event');
+  const [contactTopic, setContactTopic] = useState('Informasi Pendaftaran Kegiatan');
   const [contactSenderRole, setContactSenderRole] = useState<'peserta' | 'pendamping' | 'mitra' | 'umum'>('peserta');
   const [contactDisabilityType, setContactDisabilityType] = useState('Semua / Umum');
   const [contactMessage, setContactMessage] = useState('');
@@ -1030,7 +1040,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                   aria-expanded={isEventDropdownOpen}
                   className={`${navItemClass('katalog-event')} inline-flex items-center gap-1 cursor-pointer`}
                 >
-                  <span>{currentLang === 'id' ? 'Event' : 'Find Events'}</span>
+                  <span>{currentLang === 'id' ? 'Kegiatan' : 'Find Events'}</span>
                   <Icon
                     name="keyboard_arrow_down"
                     className="text-[18px] leading-none transition-transform duration-200"
@@ -1066,7 +1076,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
               <div className={navItemClass('program-tpq')}>
                 <TpqNavMenu
                   variant="desktop"
-                  label={currentLang === 'id' ? 'Pendidikan' : 'Education'}
+                  label={currentLang === 'id' ? 'Pembelajaran' : 'Education'}
                   onSelect={handleTpqSelect}
                 />
               </div>
@@ -1096,7 +1106,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                   aria-expanded={isArtikelDropdownOpen}
                   className={`${navItemClass('artikel')} inline-flex items-center gap-1 cursor-pointer`}
                 >
-                  <span>{currentLang === 'id' ? 'Artikel' : 'Articles'}</span>
+                  <span>{currentLang === 'id' ? 'Materi' : 'Articles'}</span>
                   <Icon
                     name="keyboard_arrow_down"
                     className="text-[18px] leading-none transition-transform duration-200"
@@ -1108,7 +1118,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                 {isArtikelDropdownOpen && (
                   <div
                     role="menu"
-                    aria-label="Menu Artikel"
+                    aria-label="Menu Materi"
                     className="absolute left-0 top-full mt-3 w-60 max-h-[min(70vh,32rem)] overflow-y-auto overscroll-contain bg-white rounded-2xl p-2 shadow-2xl border border-slate-100 z-50 animate-in fade-in-50 zoom-in-95 text-slate-800"
                   >
                     <a
@@ -1117,7 +1127,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                       onClick={() => setIsArtikelDropdownOpen(false)}
                       className="block px-3 py-2.5 rounded-xl text-[13.5px] font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
                     >
-                      {currentLang === 'id' ? 'Semua Artikel' : 'All Articles'}
+                      {currentLang === 'id' ? 'Semua Materi' : 'All Articles'}
                     </a>
                     {ARTIKEL_MENU.map(g => (
                       <div key={g.jenis} className="mt-1">
@@ -1318,7 +1328,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                   aria-expanded={isMobileEventOpen}
                   className={`w-full flex items-center justify-between cursor-pointer ${navMobileClass('katalog-event')}`}
                 >
-                  <span>Event</span>
+                  <span>Kegiatan</span>
                   <Icon name={isMobileEventOpen ? 'expand_less' : 'expand_more'} className="text-[20px]" />
                 </button>
                 {isMobileEventOpen && (
@@ -1342,7 +1352,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
 
               <TpqNavMenu
                 variant="mobile"
-                label="Pendidikan"
+                label="Pembelajaran"
                 onSelect={handleTpqSelect}
                 onNavigate={() => setIsMobileNavOpen(false)}
               />
@@ -1379,7 +1389,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                   aria-expanded={isMobileArtikelOpen}
                   className={`w-full flex items-center justify-between cursor-pointer ${navMobileClass('artikel')}`}
                 >
-                  <span>Artikel</span>
+                  <span>Materi</span>
                   <Icon name={isMobileArtikelOpen ? 'expand_less' : 'expand_more'} className="text-[20px]" />
                 </button>
                 {isMobileArtikelOpen && (
@@ -1389,7 +1399,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                       onClick={() => setIsMobileNavOpen(false)}
                       className="px-3 py-2 rounded-lg text-[13.5px] hover:bg-slate-100"
                     >
-                      Semua Artikel
+                      Semua Materi
                     </a>
                     {ARTIKEL_MENU.map(g => (
                       <div key={g.jenis}>
@@ -1531,7 +1541,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                 : 'text-slate-900'
             }`}
         >
-          <span className="block">PUSAT LAYANAN INFORMASI</span>
+          <span className="block">{appSettings?.heroTitleLine1?.trim() || 'PUSAT LAYANAN INFORMASI'}</span>
           <span
             className={`block mt-1.5 sm:mt-0 ${
               appSettings?.headerBgImage && appSettings.headerBgOverlay !== 'light'
@@ -1539,7 +1549,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                 : 'text-slate-900'
             }`}
           >
-            AL-QUR'AN BAGI DISABILITAS
+            {appSettings?.heroTitleLine2?.trim() || "AL-QUR'AN BAGI DISABILITAS"}
           </span>
         </h1>
 
@@ -1574,14 +1584,13 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
 
             <div className="lg:col-span-7">
               <h1 className="text-2xl sm:text-4xl font-extrabold text-[#006316] tracking-tight leading-tight">
-                PUSAT LAYANAN INFORMASI
-                AL-QUR'AN BAGI DISABILITAS
+                {appSettings?.aboutHeading?.trim() || "PUSAT LAYANAN INFORMASI AL-QUR'AN BAGI DISABILITAS"}
               </h1>
             </div>
 
             <div className="lg:col-span-5 flex flex-col justify-between h-full">
               <h2 className="text-[14px] sm:text-[15px] text-[#006316] leading-relaxed mb-4">
-                Mendorong Pemetaan Akses Pembelajaran Al-Qur'an yang Inklusif Melalui Kolaborasi, Integrasi Data, dan Penguatan Ekosistem Pembelajaran Bagi Semua Kalangan.
+                {appSettings?.aboutDescription?.trim() || "Mendorong Pemetaan Akses Pembelajaran Al-Qur'an yang Inklusif Melalui Kolaborasi, Integrasi Data, dan Penguatan Ekosistem Pembelajaran Bagi Semua Kalangan."}
               </h2>
 
               <div className="flex flex-wrap items-center gap-3">
@@ -1606,28 +1615,28 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-6 gap-4 sm:gap-6 mb-12">
             <StatCard
               className="sm:col-span-2"
-              value={totalKegiatanBerlangsung}
-              label="Event & Pendidikan yang Sedang Berlangsung"
+              value={activeEvents.length}
+              label="Event Terdaftar"
             />
             <StatCard
               className="sm:col-span-2"
-              value={activeDisabilities.length > 0 ? activeDisabilities.length : disabilities.length}
-              label="Ragam Kategori Peserta"
+              value={publishedTPQ.length}
+              label="Pembelajaran Terdaftar"
             />
             <StatCard
               className="sm:col-span-2"
               value={cakupanProvinsiPeta}
-              label="Cakupan Provinsi Event & Pendidikan"
+              label="Cakupan Provinsi Event & Pembelajaran"
             />
             <StatCard
               className="sm:col-span-2"
               value={totalPeserta}
-              label="Peserta yang Sudah Bergabung"
+              label="Peserta yang telah Bergabung"
             />
             <StatCard
               className="sm:col-span-2"
               value={communities.length}
-              label="Mitra yang Sudah Bergabung"
+              label="Mitra yang telah Bergabung"
             />
             <StatCard
               className="sm:col-span-2"
@@ -1651,7 +1660,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
               </div>
 
               <p className="text-[14px] text-slate-600 leading-relaxed">
-                Mewujudkan ekosistem pembelajaran Al-Qur’an yang inklusif, mudah diakses, dan terintegrasi bagi semua kalangan. 
+                {appSettings?.visiText?.trim() || DEFAULT_VISI_TEXT}
               </p>
 
             </div>
@@ -1667,47 +1676,15 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
               </div>
 
               <ul className="space-y-3 text-[14px] text-slate-600 leading-relaxed">
-
-                <li className="flex items-start gap-2.5">
-
-                  <span>
-                    1. Memperluas akses informasi dan jangkauan pembelajaran Al-Qur’an Braille dan Isyarat. 
-                  </span>
-                </li>
-
-                <li className="flex items-start gap-2.5">
-
-
-                  <span>
-                    2. Menghubungkan peserta dengan mitra, sekolah, dan komunitas penyelenggara pelatihan. 
-                  </span>
-                </li>
-
-                <li className="flex items-start gap-2.5">
-
-
-                  <span>
-                    3. Mengintegrasikan data dan memetakan persebaran kegiatan pembelajaran Al-Qur’an inklusif. 
-                  </span>
-                </li>
-
-
-                <li className="flex items-start gap-2.5">
-
-
-                  <span>
-                    4. Menyediakan materi, perangkat evaluasi, dan sarana pendukung pembelajaran serta perlombaan Al-Qur’an inklusif. 
-                  </span>
-                </li>
-
-                <li className="flex items-start gap-2.5">
-
-
-                  <span>
-                    5. Mendorong koordinasi dan standardisasi penyelenggaraan kegiatan Al-Qur’an inklusif secara berkelanjutan 
-                  </span>
-                </li>
-
+                {(appSettings?.misiText?.trim() || DEFAULT_MISI_TEXT)
+                  .split(/\r?\n/)
+                  .map(line => line.trim().replace(/^\d+[.)]\s*/, ''))
+                  .filter(Boolean)
+                  .map((line, index) => (
+                    <li key={index} className="flex items-start gap-2.5">
+                      <span>{index + 1}. {line}</span>
+                    </li>
+                  ))}
               </ul>
 
             </div>
@@ -1723,13 +1700,13 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
       <section id="katalog-event" className="py-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full">
         <div className="mb-6">
           <span className="text-[11px] font-extrabold uppercase tracking-widest text-slate-400 block mb-1">
-            EKSPLORASI PELATIHAN INKLUSIF
+            TELUSURI KEGIATAN AL-QUR’AN INKLUSIF
           </span>
           <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 mb-2">
-            Katalog Event  
+            Katalog Kegiatan
           </h2>
           <p className="text-[14px] text-slate-600">
-            Temukan pelatihan yang sesuai dengan minat dan kategori Anda.
+            Temukan kegiatan yang sesuai dengan minat dan kebutuhan Anda.
           </p>
         </div>
 
@@ -1802,7 +1779,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
           {/* Kategori Event */}
           <div>
             <label className="block text-[12px] font-semibold text-slate-700 mb-1.5">
-              Kategori Event
+              Kategori Kegiatan
             </label>
 
             <select
@@ -1999,13 +1976,13 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
       <section id="peta-lokasi" className="py-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full border-t border-slate-100">
         <div className="mb-8">
           <div className="inline-block px-3.5 py-1 rounded-full bg-slate-100 text-slate-700 text-[12px] font-semibold mb-3">
-            Peta Persebaran Lokasi Pelatihan Al-Quran Disabilitas Indonesia
+            Peta Persebaran Lokasi Kegiatan dan Pembelajaran Al-Quran Inklusif
           </div>
           <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 mb-2">
-            Peta Lokasi Pelatihan Al-Quran Sahabat Disabilitas
+            Peta Lokasi
           </h2>
           <p className="text-[14px] text-slate-600 max-w-3xl">
-            Temukan titik persebaran event pelatihan Al-Quran inklusif ramah disabilitas di seluruh nusantara. Filter agenda berdasarkan ragam disabilitas, provinsi, kota, dan kata kunci langsung dari basis data resmi. Klik penanda lokasi pada peta untuk melihat detail agenda.
+            Temukan titik persebaran kegiatan dan pembelajaran Al-Quran Inklusif. Filter kegiatan dan pembelajaran berdasarkan ragam disabilitas, provinsi, kota, dan kata kunci. Klik penanda lokasi pada peta untuk melihat detail agenda.
           </p>
         </div>
 
@@ -2033,10 +2010,10 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
           <div>
             <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-              Mitra & Yayasan Al-Quran Inklusif
+              Mitra Penyelenggara Kegiatan dan Pembelajaran
             </h2>
             <p className="text-[14px] text-slate-600 max-w-2xl mt-1.5 leading-relaxed">
-              Jaringan pesantren inklusif, majelis taklim, dan yayasan mitra resmi penyelenggara pembelajaran Al-Quran ramah disabilitas se-Indonesia.
+              Jaringan pesantren inklusif, majelis taklim, komunitas, dan yayasan mitra resmi penyelenggara kegiatan dan pembelajaran Al-Quran Inklusif.
             </p>
           </div>
         </div>
@@ -2230,7 +2207,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
               <span>{currentLang === 'id' ? 'Pertanyaan Populer' : 'Frequently Asked Questions'}</span>
             </div>
             <h3 className="text-xl sm:text-2xl font-extrabold text-slate-900">
-              {currentLang === 'id' ? 'Tanya Jawab Seputar Layanan & Event' : 'Quick Answers to Common Inquiries'}
+              {currentLang === 'id' ? 'Tanya Jawab Seputar Layanan Al-Qur’an Inklusif' : 'Quick Answers to Common Inquiries'}
             </h3>
             <p className="text-[13px] text-slate-500 mt-1">
               {currentLang === 'id'
@@ -2331,13 +2308,8 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
             <div className="text-slate-600 text-[14px] sm:text-[15px] leading-relaxed space-y-2">
               <p>
                 {currentLang === 'id'
-                  ? 'Kami akan segera membantu Anda, biasanya hanya dalam beberapa jam saja.'
+                  ? 'Kami akan segera membantu Anda.'
                   : 'We will assist you promptly, usually within a few hours.'}
-              </p>
-              <p className="text-slate-500 text-[13px] sm:text-[14px]">
-                {currentLang === 'id'
-                  ? 'Proses penyelesaian maksimal beberapa jam  setelah pesan diterima.'
-                  : 'Maximum resolution time is 2 business days after ticket received.'}
               </p>
             </div>
 
@@ -2356,7 +2328,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                 <div className="flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
                   <span className="text-[12.5px] font-bold tracking-wide text-white">
-                    {currentLang === 'id' ? "Sentra Konsultasi & Al-Qur'an Inklusif" : 'Inclusive Quran & Support Center'}
+                    {currentLang === 'id' ? "Sentra Konsultasi Al-Qur'an Inklusif" : 'Inclusive Quran & Support Center'}
                   </span>
                 </div>
                 <p className="text-[11.5px] text-slate-200 mt-1 line-clamp-1">
@@ -2378,12 +2350,12 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                 </div>
                 <div className="min-w-0 flex-1">
                   <span className="text-[11px] font-semibold text-slate-500 block">WhatsApp Hotline</span>
-                  <span className="text-[13px] font-bold text-slate-900 group-hover:text-[#006316] transition-colors truncate block">+62 812-3456-7890</span>
+                  <span className="text-[13px] font-bold text-slate-900 group-hover:text-[#006316] transition-colors truncate block">+628111997125</span>
                 </div>
               </a>
 
               <a
-                href="https://lajnah.kemenag.go.id"
+                href="mailto:lajnah@kemenag.go.id"
                 className="p-3.5 rounded-2xl bg-white border border-slate-200 hover:border-[#006316]/50 shadow-2xs hover:shadow-xs transition-all flex items-center gap-3 group cursor-pointer"
               >
                 <div className="w-10 h-10 rounded-xl bg-emerald-50 text-[#006316] group-hover:bg-[#006316] group-hover:text-white transition-colors flex items-center justify-center shrink-0">
@@ -2424,11 +2396,11 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-5 border-b border-slate-100 mb-6">
               <div>
                 <h3 className="text-[18px] sm:text-[20px] font-bold text-slate-900 flex items-center gap-2">
-                  <span>{currentLang === 'id' ? 'Formulir Kontak & Bantuan' : 'Contact & Inquiry Form'}</span>
+                  <span>{currentLang === 'id' ? 'Formulir Hubungi Kami' : 'Contact & Inquiry Form'}</span>
                 </h3>
                 <p className="text-[12px] sm:text-[13px] text-slate-500 mt-0.5">
                   {currentLang === 'id'
-                    ? 'Sampaikan pertanyaan, permintaan informasi pelatihan, atau konsultasi kebutuhan khusus.'
+                    ? 'Sampaikan pertanyaan, permintaan informasi, atau konsultasi.'
                     : 'Submit questions, training info requests, or accessibility consultation.'}
                 </p>
               </div>
@@ -2477,7 +2449,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                     {currentLang === 'id' ? 'Kirim Pesan Lain' : 'Send Another Message'}
                   </button>
                   <a
-                    href={`https://wa.me/6281234567890?text=Halo%20Tim%20Disability%20Event,%20saya%20telah%20mengirim%20tiket%20%23${contactTicketId}%20atas%20nama%20${encodeURIComponent(contactName)}`}
+                    href={`https://wa.me/628111997125?text=Halo%20Tim%20Disability%20Event,%20saya%20telah%20mengirim%20tiket%20%23${contactTicketId}%20atas%20nama%20${encodeURIComponent(contactName)}`}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="w-full sm:w-auto px-5 py-2.5 bg-[#006316] hover:bg-[#004d11] text-white rounded-xl text-[13px] font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 shadow-xs"
@@ -2549,7 +2521,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                   {/* Quick Subject Pills */}
                   <div className="flex flex-wrap gap-1.5 mt-2">
                     {[
-                      { label: 'Pendaftaran Event', full: 'Informasi Pendaftaran Event' },
+                      { label: 'Pendaftaran Kegiatan', full: 'Informasi Pendaftaran Kegiatan' },
                       { label: 'Konsultasi Aksesibilitas', full: 'Konsultasi Fasilitas Aksesibilitas' },
                       { label: 'Kemitraan Lembaga', full: 'Kolaborasi Mitra Penyelenggara' },
                       { label: 'Bantuan Teknis', full: 'Bantuan Teknis Platform' },
@@ -2711,6 +2683,83 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
               <p className="text-[13px] text-slate-400 leading-relaxed max-w-sm">
                 Platform Yang Menghubungkan Peeserta Dengan Penyelenggara Pembelejaran Al'Qur'an Braille Dan Isyarat. Menyediakan Informasi Peltihan, Pendaftaran, Materi Pembelajaran Serta Integrasi Dan Kegiatan.
               </p>
+              <div className="flex items-center gap-4 pt-1">
+                {/* Facebook */}
+                <a
+                  href="https://web.facebook.com/LPMQKemenagRI/?_rdc=1&_rdr#"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Facebook"
+                  className="text-slate-300 hover:text-white transition-colors"
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                    className="w-5 h-5"
+                  >
+                    <path d="M13.5 21v-8h2.7l.4-3h-3.1V8.1c0-.9.3-1.6 1.6-1.6h1.7V3.8c-.3 0-1.3-.1-2.5-.1-2.5 0-4.2 1.5-4.2 4.3V10H7.3v3h2.8v8h3.4Z" />
+                  </svg>
+                </a>
+
+                {/* Twitter / X */}
+                <a
+                  href="https://x.com/lpmqkemenagri"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Twitter / X"
+                  className="text-slate-300 hover:text-white transition-colors"
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                    className="w-5 h-5"
+                  >
+                    <path d="M18.9 2H22l-6.8 7.8L23.2 22h-6.3l-4.9-6.4L6.4 22H3.3l7.3-8.3L2.4 2h6.5l4.4 5.8L18.9 2Zm-1.1 17.8h1.7L7.8 4H6L17.8 19.8Z" />
+                  </svg>
+                </a>
+
+                {/* YouTube */}
+                <a
+                  href="https://www.youtube.com/channel/UCmMeumAq7JlVHlL7-4MUIAQ"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="YouTube"
+                  className="text-slate-300 hover:text-white transition-colors"
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                    className="w-5 h-5"
+                  >
+                    <path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31 31 0 0 0 0 12a31 31 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31 31 0 0 0 24 12a31 31 0 0 0-.5-5.8ZM9.6 15.6V8.4l6.3 3.6-6.3 3.6Z" />
+                  </svg>
+                </a>
+
+                {/* Instagram */}
+                <a
+                  href="https://www.instagram.com/lpmq_kemenag_ri/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Instagram"
+                  className="text-slate-300 hover:text-white transition-colors"
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    className="w-5 h-5"
+                  >
+                    <rect x="3" y="3" width="18" height="18" rx="5" />
+                    <circle cx="12" cy="12" r="4" />
+                    <circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none" />
+                  </svg>
+                </a>
+              </div>
             </div>
 
             {/* Column 1: Navigasi Utama */}
@@ -2767,87 +2816,6 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
           <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-[12px] text-slate-400">
             <div>
               © 2026 Disability Event Platform Indonesia. Seluruh hak cipta dilindungi.
-            </div>
-            <div className="flex items-center gap-1.5 text-slate-400">
-              <span>
-                <div className="flex items-center gap-4">
-                  {/* Facebook */}
-                  <a
-                    href="https://web.facebook.com/LPMQKemenagRI/?_rdc=1&_rdr#"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label="Facebook"
-                    className="text-slate-300 hover:text-white transition-colors"
-                  >
-                    <svg
-                      xmlns="http://www.w3.org/2000/svg"
-                      viewBox="0 0 24 24"
-                      fill="currentColor"
-                      className="w-5 h-5"
-                    >
-                      <path d="M13.5 21v-8h2.7l.4-3h-3.1V8.1c0-.9.3-1.6 1.6-1.6h1.7V3.8c-.3 0-1.3-.1-2.5-.1-2.5 0-4.2 1.5-4.2 4.3V10H7.3v3h2.8v8h3.4Z" />
-                    </svg>
-                  </a>
-
-                  {/* Twitter / X */}
-                  <a
-                    href="https://x.com/lpmqkemenagri"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label="Twitter / X"
-                    className="text-slate-300 hover:text-white transition-colors"
-                  >
-                    <svg
-                      xmlns="http://www.w3.org/2000/svg"
-                      viewBox="0 0 24 24"
-                      fill="currentColor"
-                      className="w-5 h-5"
-                    >
-                      <path d="M18.9 2H22l-6.8 7.8L23.2 22h-6.3l-4.9-6.4L6.4 22H3.3l7.3-8.3L2.4 2h6.5l4.4 5.8L18.9 2Zm-1.1 17.8h1.7L7.8 4H6L17.8 19.8Z" />
-                    </svg>
-                  </a>
-
-                  {/* YouTube */}
-                  <a
-                    href="https://www.youtube.com/channel/UCmMeumAq7JlVHlL7-4MUIAQ"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label="YouTube"
-                    className="text-slate-300 hover:text-white transition-colors"
-                  >
-                    <svg
-                      xmlns="http://www.w3.org/2000/svg"
-                      viewBox="0 0 24 24"
-                      fill="currentColor"
-                      className="w-5 h-5"
-                    >
-                      <path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31 31 0 0 0 0 12a31 31 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31 31 0 0 0 24 12a31 31 0 0 0-.5-5.8ZM9.6 15.6V8.4l6.3 3.6-6.3 3.6Z" />
-                    </svg>
-                  </a>
-
-                  {/* Instagram */}
-                  <a
-                    href="https://www.instagram.com/lpmq_kemenag_ri/"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label="Instagram"
-                    className="text-slate-300 hover:text-white transition-colors"
-                  >
-                    <svg
-                      xmlns="http://www.w3.org/2000/svg"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                      className="w-5 h-5"
-                    >
-                      <rect x="3" y="3" width="18" height="18" rx="5" />
-                      <circle cx="12" cy="12" r="4" />
-                      <circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none" />
-                    </svg>
-                  </a>
-                </div>
-              </span>
             </div>
           </div>
         </div>

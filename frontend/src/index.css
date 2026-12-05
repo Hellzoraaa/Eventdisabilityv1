@@ -74,6 +74,7 @@ code, kbd, samp, pre, .font-mono {
 .article-published-html table { width: 100%; border-collapse: collapse; margin: 1.5em 0; display: block; overflow-x: auto; }
 .article-published-html td, .article-published-html th { border: 1px solid #94a3b8; padding: 8px 10px; vertical-align: top; }
 .article-published-html th { background: #f1f5f9; font-weight: 700; }
+.article-published-html *, .article-published-html *::before, .article-published-html *::after { font-family: inherit; }
 .article-excerpt { font-size: 1.15em; line-height: 1.7; color: #475569; font-weight: 500; }
 
 /* ---- Teks soal (Bank Soal & halaman test): editor + tampilan ---- */
@@ -121,4 +122,15 @@ code, kbd, samp, pre, .font-mono {
   .pub-nav-title { font-size: clamp(15px, 1.2vw, 19px); }
   .pub-nav-menu  { gap: clamp(0.625rem, 1vw, 1.5rem); font-size: clamp(12.5px, 0.95vw, 14px); white-space: nowrap; }
   .pub-nav-right { flex-shrink: 0; gap: clamp(0.625rem, 1vw, 1.5rem); }
+}
+
+/* Sembunyikan scrollbar halaman (scroll tetap bisa dengan mouse, sentuh, dan keyboard) */
+html {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+html::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }

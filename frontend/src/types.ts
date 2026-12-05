@@ -32,6 +32,13 @@ export interface ApplicationSettings {
   aboutBgImage?: string;
   headerBgOverlay?: 'dark' | 'light' | 'none';
   logoContainerBg?: 'white' | 'transparent' | 'glass';
+  /** Teks halaman depan (diedit di Application Settings) */
+  heroTitleLine1?: string;
+  heroTitleLine2?: string;
+  aboutHeading?: string;
+  aboutDescription?: string;
+  visiText?: string;
+  misiText?: string;
   updatedAt?: string;
   updatedBy?: string;
 }
