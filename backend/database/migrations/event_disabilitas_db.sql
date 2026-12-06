@@ -490,3 +490,17 @@ ON DUPLICATE KEY UPDATE setting_key = VALUES(setting_key);
 -- Mode publikasi event dan token undangan privat (aman dijalankan berulang).
 CALL sp_add_column_if_missing('training_proposals', 'publish_mode', "ENUM('public','private') NOT NULL DEFAULT 'public'");
 CALL sp_add_column_if_missing('training_proposals', 'invitation_token', 'VARCHAR(80) NULL');
+
+-- Daftar hadir pelatihan: token link absensi + catatan kehadiran per hari.
+CALL sp_add_column_if_missing('training_proposals', 'attendance_token', 'VARCHAR(80) NULL');
+CREATE TABLE IF NOT EXISTS `event_kehadiran` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `event_id_string` varchar(50) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `participant_id_string` varchar(50) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `tanggal` date NOT NULL,
+  `waktu_hadir` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  `sumber` enum('link','manual') COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'link',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_kehadiran` (`event_id_string`,`participant_id_string`,`tanggal`),
+  KEY `idx_kehadiran_event` (`event_id_string`,`tanggal`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -306,6 +306,7 @@ interface FieldProps {
 /** Kolom ketik tanpa toolbar sendiri; formatnya diatur oleh <RichToolbar /> bersama. */
 export const RichField: React.FC<FieldProps> = ({ id, label, value, onChange, placeholder, minHeight = 96, required }) => {
   const { register } = useEditorCtx();
+  const { fonts: uploadedFonts } = useUploadedFonts();
   const ref = useRef<HTMLDivElement>(null);
   const lastEmitted = useRef('');
   const onChangeRef = useRef(onChange);
@@ -339,7 +340,7 @@ export const RichField: React.FC<FieldProps> = ({ id, label, value, onChange, pl
     e.preventDefault();
     const clipboardHtml = e.clipboardData.getData('text/html');
     const clipboardText = e.clipboardData.getData('text/plain');
-    const safeHtml = clipboardHtml ? sanitizePastedHtml(clipboardHtml) : '';
+    const safeHtml = clipboardHtml ? sanitizePastedHtml(clipboardHtml, uploadedFonts.map((f) => f.family)) : '';
     if (safeHtml && safeHtml.trim()) {
       document.execCommand('insertHTML', false, safeHtml);
     } else {

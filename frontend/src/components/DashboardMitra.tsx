@@ -28,6 +28,9 @@ interface DashboardMitraProps {
   onRequestedTabConsumed?: () => void;
   onProposalCreated: (newProposal: TrainingProposal) => void;
   onProposalUpdated: (updatedProposal: TrainingProposal) => void;
+  // Khusus Super Admin: daftar akun mitra yang bisa dipilih sebagai penyelenggara, dan aksi setelah event dibuat.
+  mitraOptions?: User[];
+  onSuperadminEventCreated?: () => void;
   onOpenChangePassword?: () => void;
   onUserUpdated?: (updatedUser: User) => void;
   showToast?: (message: string) => void;
@@ -44,10 +47,15 @@ export const DashboardMitra: React.FC<DashboardMitraProps> = ({
   onRequestedTabConsumed,
   onProposalCreated,
   onProposalUpdated,
+  mitraOptions = [],
+  onSuperadminEventCreated,
   onOpenChangePassword,
   onUserUpdated,
   showToast,
 }) => {
+  const isSuperadmin = currentUser.role === 'superadmin';
+  // Mitra yang menjadi penyelenggara saat Super Admin menambahkan event atas nama mitra.
+  const [mitraTargetId, setMitraTargetId] = useState('');
   const [activeTab, setActiveTab] = useState<'daftar' | 'ajukan' | 'ajukan_pendidikan'>(requestedTab ?? 'daftar');
   useEffect(() => {
     if (requestedTab) {
@@ -293,6 +301,7 @@ export const DashboardMitra: React.FC<DashboardMitraProps> = ({
 
   const handleResetForm = () => {
     setEditingProposalId(null);
+    setMitraTargetId('');
     setNamaKegiatan('');
     setPublishMode('public');
     setDeskripsiPelatihan('');
@@ -360,6 +369,9 @@ export const DashboardMitra: React.FC<DashboardMitraProps> = ({
 
   const handleSubmitProposal = async (e: React.FormEvent) => {
     e.preventDefault();
+    // Mitra mengajukan atas nama dirinya; Super Admin wajib memilih mitra penyelenggara.
+    const targetMitra = isSuperadmin ? mitraOptions.find(m => m.id === mitraTargetId) : currentUser;
+    if (!editingProposalId && !targetMitra) { alert('Pilih mitra penyelenggara terlebih dahulu.'); return; }
     if (jamSelesaiEvent <= jamMulaiEvent) { alert('Jam selesai harus setelah jam mulai.'); return; }
     if (!Number.isInteger(Number(durasiJumlah)) || Number(durasiJumlah) < 1) { alert('Durasi program wajib diisi dengan angka bulat minimal 1.'); return; }
     if (!tanggalKegiatan) { alert('Tanggal mulai kegiatan wajib diisi.'); return; }
@@ -419,9 +431,9 @@ export const DashboardMitra: React.FC<DashboardMitraProps> = ({
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            mitraId: currentUser.id,
-            mitraName: currentUser.name,
-            mitraOrg: currentUser.organizationName || 'Lembaga Mitra',
+            mitraId: targetMitra?.id,
+            mitraName: targetMitra?.name,
+            mitraOrg: targetMitra?.organizationName || 'Lembaga Mitra',
             namaKegiatan,
             jenisEvent,
             eventCategoryId: kategoriEventOptions.find(option => option.nama === jenisEvent)?.id ?? null,
@@ -453,6 +465,7 @@ export const DashboardMitra: React.FC<DashboardMitraProps> = ({
           onProposalCreated(data.proposal);
           handleResetForm();
           setActiveTab('daftar');
+          if (isSuperadmin) onSuperadminEventCreated?.();
         } else {
           alert(data.error || 'Gagal mengirim permintaan');
         }
@@ -819,13 +832,26 @@ export const DashboardMitra: React.FC<DashboardMitraProps> = ({
               {editingProposalId ? 'Perbaiki Permintaan Pelatihan (Revisi)' : 'Daftarkan Event Anda'}
             </h2>
             <p className="text-[13px] text-on-surface-variant mt-1.5 font-medium">
-              Lengkapi formulir spesifikasi kegiatan pelatihan quran disabilitas. Permintaan Anda akan ditinjau oleh Superadmin sebelum dipublikasikan.
+              {isSuperadmin
+                ? 'Pilih mitra penyelenggara, lalu lengkapi spesifikasi kegiatan. Event tercatat atas nama mitra tersebut dan berstatus Menunggu Persetujuan sampai Anda menyetujuinya.'
+                : 'Lengkapi formulir spesifikasi kegiatan pelatihan quran disabilitas. Permintaan Anda akan ditinjau oleh Superadmin sebelum dipublikasikan.'}
             </p>
           </div>
 
           <form onSubmit={handleSubmitProposal} className="space-y-5 text-[13px]">
             <style>{`.request-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.request-field{display:flex;flex-direction:column;gap:7px}.request-field label{font-size:13px;font-weight:650;color:var(--color-on-surface)}.request-field input,.request-field select,.request-field textarea{width:100%;padding:11px 12px;border:1px solid #cbd5e1;border-radius:9px;background:white;color:#182230;font:inherit}.request-field textarea{min-height:82px}.request-full{grid-column:1/-1}@media(max-width:600px){.request-grid{grid-template-columns:1fr}.request-full{grid-column:auto}}`}</style>
             <div className="request-grid">
+              {isSuperadmin && !editingProposalId && (
+                <div className="request-field request-full">
+                  <label>Atas Nama Mitra Penyelenggara *</label>
+                  <select required value={mitraTargetId} onChange={e => setMitraTargetId(e.target.value)}>
+                    <option value="">{mitraOptions.length ? 'Pilih mitra' : 'Belum ada akun mitra'}</option>
+                    {mitraOptions.map(m => (
+                      <option key={m.id} value={m.id}>{m.organizationName ? `${m.organizationName} — ${m.name}` : m.name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div className="request-field request-full"><label>Nama Event *</label><input required value={namaKegiatan} onChange={e=>setNamaKegiatan(e.target.value)} placeholder="Nama event" /></div>
               <div className="request-field"><label>Kategori / Fokus *</label><select required value={jenisEvent} onChange={e=>setJenisEvent(e.target.value)} disabled={loadingMasterOptions || kategoriEventOptions.length === 0}><option value="">{loadingMasterOptions ? 'Memuat kategori...' : 'Pilih kategori'}</option>{kategoriEventOptions.map(option=><option key={option.id} value={option.nama}>{option.nama}</option>)}</select>{!loadingMasterOptions && kategoriEventOptions.length===0 && <small>Belum ada kategori aktif. Tambahkan melalui Kelola Kategori.</small>}</div>
               <div className="request-field"><label>Jenis Disabilitas *</label><select required value={disabilitasEvent} onChange={e=>setDisabilitasEvent(e.target.value)} disabled={loadingMasterOptions || disabilitasOptions.length === 0}><option value="">{loadingMasterOptions ? 'Memuat jenis disabilitas...' : 'Pilih jenis disabilitas'}</option>{disabilitasOptions.map(option=><option key={option.id} value={option.nama}>{option.nama}</option>)}</select>{!loadingMasterOptions && disabilitasOptions.length===0 && <small>Belum ada jenis disabilitas aktif. Tambahkan melalui Kelola Disabilitas.</small>}</div>

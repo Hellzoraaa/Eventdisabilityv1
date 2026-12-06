@@ -540,6 +540,7 @@ async function requireSuperAdmin(req: express.Request, res: express.Response) {
 // Ini menjadi pengaman terpusat agar endpoint baru tidak lupa menulis audit log.
 const auditModuleForPath = (pathname: string): string => {
   if (/\/(auth|users)/.test(pathname)) return 'auth';
+  if (pathname.startsWith('/hadir')) return 'kehadiran';
   if (pathname.includes('/events')) return 'events';
   if (pathname.includes('/tpq')) return 'tpq';
   if (pathname.includes('/participants')) return 'participants';
@@ -575,7 +576,7 @@ app.use('/api', (req, res, next) => {
     (pathname === '/events' && method === 'POST') || /\/events\/[^/]+\/(approve|reject)$/.test(pathname) ||
     /\/tpq\/[^/]+\/(approve|reject|publish)$/.test(pathname);
   if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) || pathname.startsWith('/logs') ||
-      pathname === '/public/visit' || pathname === '/test/lookup' || pathname === '/evaluasi/lookup' || hasDedicatedAudit) {
+      pathname === '/public/visit' || pathname === '/test/lookup' || pathname === '/evaluasi/lookup' || pathname.startsWith('/hadir/') || hasDedicatedAudit) {
     return next();
   }
 
@@ -1646,11 +1647,20 @@ app.post('/api/events', async (req, res) => {
     const pool = await getPool();
     const proposalId = `ev_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
+    // Mitra hanya boleh membuat event atas namanya sendiri; Super Admin boleh memilih mitra mana pun.
+    const creatorId = readSessionUserId(req);
+    const creator = creatorId ? await getUserById(creatorId) : null;
+    if (creator?.role === 'mitra') body.mitraId = creator.id;
+    if (creator?.role === 'superadmin' && !body.mitraId) return res.status(400).json({ error: 'Pilih mitra penyelenggara untuk event ini.' });
+
     let mitraNumericId: number | null = null;
     let mitraIdString: string | null = body.mitraId ? String(body.mitraId) : null;
     if (mitraIdString) {
-      const [uRows] = await pool.query('SELECT id FROM users WHERE user_id_string = ? LIMIT 1', [mitraIdString]);
-      if (Array.isArray(uRows) && uRows.length) mitraNumericId = Number((uRows as any[])[0].id);
+      const [uRows] = await pool.query('SELECT id, role FROM users WHERE user_id_string = ? LIMIT 1', [mitraIdString]);
+      if (Array.isArray(uRows) && uRows.length) {
+        if (creator?.role === 'superadmin' && (uRows as any[])[0].role !== 'mitra') return res.status(400).json({ error: 'Akun yang dipilih bukan akun mitra.' });
+        mitraNumericId = Number((uRows as any[])[0].id);
+      }
       else return res.status(400).json({ error: 'Mitra tidak ditemukan di MySQL.' });
     }
 
@@ -3910,7 +3920,7 @@ function cleanSoalStyle(raw: string): string {
     const prop = part.slice(0, idx).trim().toLowerCase();
     const val = part.slice(idx + 1).trim().replace(/\s*!important$/i, '');
     if (!val) continue;
-    if (prop === 'font-family' && /^(?:[\p{L}\p{N} _,"'-]{1,200}|inherit|initial|unset)$/u.test(val)) out.push(`font-family: ${val}`);
+    if (prop === 'font-family' && /^(?:[\p{L}\p{N} _,.+&()"'-]{1,200}|inherit|initial|unset)$/u.test(val) && !/url\s*\(|expression\s*\(|javascript|@import/i.test(val)) out.push(`font-family: ${val}`);
     else if (prop === 'font-size' && /^\d{1,3}(\.\d+)?(px|pt|em|rem|%)$/.test(val)) out.push(`font-size: ${val}`);
     else if ((prop === 'color' || prop === 'background-color') && /^(#[0-9a-f]{3,8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*(,\s*(0|1|0?\.\d+)\s*)?\)|[a-z]{3,20})$/i.test(val)) out.push(`${prop}: ${val}`);
     else if (prop === 'text-align' && /^(left|right|center|justify)$/i.test(val)) out.push(`text-align: ${val.toLowerCase()}`);
@@ -4376,6 +4386,177 @@ app.get('/api/evaluasi/hasil/:eventId', async (req, res) => {
     };
     return res.json({ namaKegiatan: ev.nama_kegiatan, kegiatan: await build('kegiatan'), narasumber: await build('narasumber') });
   } catch (e) { console.error('[Evaluasi hasil]', e); return res.status(500).json({ error: 'Gagal memuat hasil evaluasi.' }); }
+});
+
+// ---- Daftar Hadir Pelatihan ----
+// Mitra/Super Admin membuat link absensi per kegiatan (#hadir/<token>). Peserta membuka link, memasukkan email yang
+// terdaftar di kegiatan, lalu kehadirannya tercatat per hari. Daftar hadir di dashboard dibaca dari tabel yang sama,
+// sehingga otomatis berubah begitu peserta mengisi kehadiran. Status peserta (participants.status_kehadiran) ikut
+// menjadi 'hadir' pada absensi pertama.
+let kehadiranReady = false;
+async function ensureKehadiranSchema(pool: any) {
+  if (kehadiranReady) return;
+  const [cols] = await pool.query("SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='training_proposals' AND COLUMN_NAME='attendance_token'");
+  if (!Number((cols as any[])[0]?.n)) await pool.query('ALTER TABLE training_proposals ADD COLUMN attendance_token VARCHAR(80) NULL');
+  await pool.query(`CREATE TABLE IF NOT EXISTS event_kehadiran (
+    id bigint unsigned NOT NULL AUTO_INCREMENT,
+    event_id_string varchar(50) NOT NULL,
+    participant_id_string varchar(50) NOT NULL,
+    tanggal date NOT NULL,
+    waktu_hadir timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+    sumber enum('link','manual') NOT NULL DEFAULT 'link',
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_kehadiran (event_id_string, participant_id_string, tanggal),
+    KEY idx_kehadiran_event (event_id_string, tanggal)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  kehadiranReady = true;
+}
+
+const todayWib = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+const cleanDate = (v: unknown): string => { const s = String(v ?? '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : ''; };
+const dateOnlyStr = (v: any): string => {
+  if (!v) return '';
+  if (v instanceof Date) return v.toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+  return cleanDate(v);
+};
+
+// Event milik mitra yang login (atau semua event bila Super Admin).
+async function getOwnedEventForAttendance(req: any, res: any, eventId: string) {
+  const user = await requireStaff(req, res);
+  if (!user) return null;
+  const pool = await getPool();
+  await ensureKehadiranSchema(pool);
+  const [rows] = await pool.query(
+    `SELECT proposal_id_string, nama_kegiatan, status, mitra_id_string, mitra_id, attendance_token,
+            DATE_FORMAT(tanggal_kegiatan, '%Y-%m-%d') AS tgl_mulai, DATE_FORMAT(tanggal_berakhir_kegiatan, '%Y-%m-%d') AS tgl_selesai
+       FROM training_proposals WHERE proposal_id_string=? LIMIT 1`, [eventId]);
+  const ev = (rows as any[])[0];
+  if (!ev) { res.status(404).json({ error: 'Kegiatan tidak ditemukan.' }); return null; }
+  if (user.role !== 'superadmin') {
+    const [own] = await pool.query(
+      `SELECT 1 FROM training_proposals tp WHERE tp.proposal_id_string=? AND (tp.mitra_id_string=? OR tp.mitra_id=(SELECT u.id FROM users u WHERE u.user_id_string=? LIMIT 1)) LIMIT 1`,
+      [eventId, user.id, user.id]);
+    if (!Array.isArray(own) || !own.length) { res.status(403).json({ error: 'Anda hanya dapat mengelola daftar hadir kegiatan milik sendiri.' }); return null; }
+  }
+  return { pool, ev, user };
+}
+
+// Membuat (atau mengambil) link absensi kegiatan. { regenerate: true } mengganti token lama.
+app.post('/api/events/:id/hadir-link', async (req, res) => {
+  try {
+    const ctx = await getOwnedEventForAttendance(req, res, String(req.params.id)); if (!ctx) return;
+    const { pool, ev } = ctx;
+    if (ev.status !== 'disetujui') return res.status(400).json({ error: 'Link absensi hanya tersedia untuk kegiatan yang sudah disetujui.' });
+    let token = ev.attendance_token as string | null;
+    if (!token || req.body?.regenerate === true) {
+      token = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}${Math.random().toString(36).slice(2, 8)}`;
+      await pool.query('UPDATE training_proposals SET attendance_token=? WHERE proposal_id_string=?', [token, ev.proposal_id_string]);
+    }
+    return res.json({ token });
+  } catch (e) { console.error('[Hadir link]', e); return res.status(500).json({ error: 'Gagal membuat link absensi.' }); }
+});
+
+// Daftar hadir: seluruh peserta kegiatan + tanggal kehadirannya.
+app.get('/api/events/:id/daftar-hadir', async (req, res) => {
+  try {
+    const ctx = await getOwnedEventForAttendance(req, res, String(req.params.id)); if (!ctx) return;
+    const { pool, ev } = ctx;
+    const [people] = await pool.query(
+      `SELECT participant_id_string, nama_lengkap, email, no_wa, kategori_disabilitas, status_kehadiran
+         FROM participants WHERE event_id_string=? AND status_kehadiran <> 'batal' ORDER BY nama_lengkap ASC`, [ev.proposal_id_string]);
+    const [att] = await pool.query(
+      `SELECT participant_id_string, DATE_FORMAT(tanggal, '%Y-%m-%d') AS tanggal, DATE_FORMAT(waktu_hadir, '%H:%i') AS jam, sumber
+         FROM event_kehadiran WHERE event_id_string=? ORDER BY tanggal ASC`, [ev.proposal_id_string]);
+    const hadirMap = new Map<string, Record<string, { jam: string; sumber: string }>>();
+    const tanggalSet = new Set<string>();
+    for (const a of att as any[]) {
+      const pid = String(a.participant_id_string);
+      if (!hadirMap.has(pid)) hadirMap.set(pid, {});
+      hadirMap.get(pid)![a.tanggal] = { jam: a.jam, sumber: a.sumber };
+      tanggalSet.add(a.tanggal);
+    }
+    // Tanggal kegiatan (mulai..selesai, maks. 31 hari) selalu ditampilkan, ditambah tanggal yang sudah ada absensinya.
+    const start = ev.tgl_mulai as string | null; const end = (ev.tgl_selesai as string | null) || start;
+    if (start && end && end >= start) {
+      const d = new Date(`${start}T12:00:00Z`); const last = new Date(`${end}T12:00:00Z`);
+      for (let i = 0; i < 31 && d <= last; i++) { tanggalSet.add(d.toISOString().slice(0, 10)); d.setUTCDate(d.getUTCDate() + 1); }
+    }
+    return res.json({
+      event: { id: ev.proposal_id_string, namaKegiatan: ev.nama_kegiatan, tanggalMulai: start, tanggalSelesai: end, token: ev.attendance_token || null },
+      hariIni: todayWib(),
+      tanggal: Array.from(tanggalSet).sort(),
+      peserta: (people as any[]).map(p => ({
+        id: p.participant_id_string, nama: p.nama_lengkap, email: p.email || '', noWa: p.no_wa || '',
+        kategoriDisabilitas: p.kategori_disabilitas || '', statusKehadiran: p.status_kehadiran,
+        hadir: hadirMap.get(String(p.participant_id_string)) || {},
+      })),
+    });
+  } catch (e) { console.error('[Daftar hadir GET]', e); return res.status(500).json({ error: 'Gagal memuat daftar hadir.' }); }
+});
+
+// Penyesuaian manual oleh mitra/admin (mis. peserta tanpa email atau lupa mengisi).
+app.post('/api/events/:id/daftar-hadir/manual', async (req, res) => {
+  try {
+    const ctx = await getOwnedEventForAttendance(req, res, String(req.params.id)); if (!ctx) return;
+    const { pool, ev } = ctx;
+    const participantId = String(req.body?.participantId ?? '');
+    const tanggal = cleanDate(req.body?.tanggal) || todayWib();
+    const hadir = req.body?.hadir !== false;
+    const [pRows] = await pool.query("SELECT participant_id_string FROM participants WHERE participant_id_string=? AND event_id_string=? LIMIT 1", [participantId, ev.proposal_id_string]);
+    if (!(pRows as any[]).length) return res.status(404).json({ error: 'Peserta tidak ditemukan pada kegiatan ini.' });
+    if (hadir) {
+      await pool.query("INSERT IGNORE INTO event_kehadiran (event_id_string, participant_id_string, tanggal, sumber) VALUES (?,?,?, 'manual')", [ev.proposal_id_string, participantId, tanggal]);
+      await pool.query("UPDATE participants SET status_kehadiran='hadir', updated_at=CURRENT_TIMESTAMP WHERE participant_id_string=?", [participantId]);
+    } else {
+      await pool.query('DELETE FROM event_kehadiran WHERE event_id_string=? AND participant_id_string=? AND tanggal=?', [ev.proposal_id_string, participantId, tanggal]);
+      const [left] = await pool.query('SELECT COUNT(*) AS n FROM event_kehadiran WHERE event_id_string=? AND participant_id_string=?', [ev.proposal_id_string, participantId]);
+      if (!Number((left as any[])[0]?.n)) await pool.query("UPDATE participants SET status_kehadiran='terdaftar', updated_at=CURRENT_TIMESTAMP WHERE participant_id_string=? AND status_kehadiran='hadir'", [participantId]);
+    }
+    return res.json({ success: true });
+  } catch (e) { console.error('[Daftar hadir manual]', e); return res.status(500).json({ error: 'Gagal memperbarui kehadiran.' }); }
+});
+
+// -- Publik: halaman absen peserta --
+async function findEventByAttendanceToken(pool: any, token: string) {
+  if (!/^[a-z0-9]{12,80}$/i.test(token)) return null;
+  await ensureKehadiranSchema(pool);
+  const [rows] = await pool.query(
+    `SELECT proposal_id_string, nama_kegiatan, status, DATE_FORMAT(tanggal_kegiatan, '%Y-%m-%d') AS tgl_mulai, DATE_FORMAT(tanggal_berakhir_kegiatan, '%Y-%m-%d') AS tgl_selesai
+       FROM training_proposals WHERE attendance_token=? AND status='disetujui' LIMIT 1`, [token]);
+  return (rows as any[])[0] || null;
+}
+
+app.get('/api/hadir/:token', async (req, res) => {
+  try {
+    if (testRateLimited(req, res)) return;
+    const pool = await getPool();
+    const ev = await findEventByAttendanceToken(pool, String(req.params.token));
+    if (!ev) return res.status(404).json({ error: 'Link absensi tidak valid atau sudah tidak berlaku.' });
+    return res.json({ namaKegiatan: ev.nama_kegiatan, tanggalMulai: ev.tgl_mulai, tanggalSelesai: ev.tgl_selesai || ev.tgl_mulai, hariIni: todayWib() });
+  } catch (e) { console.error('[Hadir GET]', e); return res.status(500).json({ error: 'Gagal memuat halaman absensi.' }); }
+});
+
+app.post('/api/hadir/:token', async (req, res) => {
+  try {
+    if (testRateLimited(req, res)) return;
+    const email = cleanTestEmail(req.body?.email);
+    if (!email) return res.status(400).json({ error: 'Masukkan alamat email yang valid.' });
+    const pool = await getPool();
+    const ev = await findEventByAttendanceToken(pool, String(req.params.token));
+    if (!ev) return res.status(404).json({ error: 'Link absensi tidak valid atau sudah tidak berlaku.' });
+    const today = todayWib();
+    if (ev.tgl_mulai && today < ev.tgl_mulai) return res.status(403).json({ error: `Absensi baru dibuka pada tanggal kegiatan (${ev.tgl_mulai}).` });
+    const akhir = ev.tgl_selesai || ev.tgl_mulai;
+    if (akhir && today > akhir) return res.status(403).json({ error: 'Kegiatan sudah selesai, absensi sudah ditutup.' });
+    const [rows] = await pool.query(
+      `SELECT participant_id_string, nama_lengkap FROM participants
+        WHERE event_id_string=? AND LOWER(TRIM(email))=? AND status_kehadiran <> 'batal' ORDER BY id ASC LIMIT 1`, [ev.proposal_id_string, email]);
+    const p = (rows as any[])[0];
+    if (!p) return res.status(404).json({ error: 'Email ini tidak terdaftar pada kegiatan tersebut. Gunakan email yang sama saat mendaftar.' });
+    const [ins] = await pool.query("INSERT IGNORE INTO event_kehadiran (event_id_string, participant_id_string, tanggal, sumber) VALUES (?,?,?, 'link')", [ev.proposal_id_string, p.participant_id_string, today]);
+    await pool.query("UPDATE participants SET status_kehadiran='hadir', updated_at=CURRENT_TIMESTAMP WHERE participant_id_string=?", [p.participant_id_string]);
+    return res.status(201).json({ success: true, sudahAbsen: !(ins as any).affectedRows, nama: p.nama_lengkap, namaKegiatan: ev.nama_kegiatan, tanggal: today });
+  } catch (e) { console.error('[Hadir POST]', e); return res.status(500).json({ error: 'Gagal mencatat kehadiran. Coba lagi.' }); }
 });
 
 // ---- Kosakata Isyarat Keislaman (publik dibaca, staff mengelola) ----

@@ -1,12 +1,14 @@
 import { ScoreCell } from './ScoreCell.tsx';
 import React, { useState, useEffect, useMemo } from 'react';
 import { Icon } from './Icon.tsx';
-import { Participant, TrainingProposal, User, DisabilityMaster } from '../types.ts';
+import { Participant, TrainingProposal, User, DisabilityMaster, TPQProgram } from '../types.ts';
 import { TPQRegistrations } from './TPQRegistrations.tsx';
+import { EventPicker, TpqProgramPicker } from './ParticipantPicker.tsx';
 
 interface ParticipantManagementProps {
   currentUser?: User | null;
   events?: TrainingProposal[];
+  tpqPrograms?: TPQProgram[];
   disabilities?: DisabilityMaster[];
   onParticipantCreated?: (p: Participant) => void;
   onParticipantDeleted?: (pId: string, eventId?: string) => void;
@@ -15,6 +17,7 @@ interface ParticipantManagementProps {
 export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
   currentUser,
   events = [],
+  tpqPrograms = [],
   disabilities = [],
   onParticipantCreated,
   onParticipantDeleted,
@@ -29,6 +32,7 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
   const [statusFilter, setStatusFilter] = useState('all');
   const [eventFilter, setEventFilter] = useState('all');
   const [sourceTab, setSourceTab] = useState<'event' | 'tpq'>('event');
+  const [selectedTpqId, setSelectedTpqId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const activeDisabilities = useMemo(() => {
@@ -279,13 +283,23 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
     return matchesSearch && matchesDisability && matchesStatus && matchesEvent;
   });
 
-  const totalHadir = safeParticipants.filter(p => p.statusKehadiran === 'hadir').length;
-  const totalTerdaftar = safeParticipants.filter(p => p.statusKehadiran === 'terdaftar').length;
-  const totalBatal = safeParticipants.filter(p => p.statusKehadiran === 'batal').length;
+  // Statistik mengikuti kegiatan yang sedang dibuka.
+  const scopedParticipants = eventFilter === 'all' ? safeParticipants : safeParticipants.filter(p => p.eventId === eventFilter);
+  const totalHadir = scopedParticipants.filter(p => p.statusKehadiran === 'hadir').length;
+  const totalTerdaftar = scopedParticipants.filter(p => p.statusKehadiran === 'terdaftar').length;
+  const totalBatal = scopedParticipants.filter(p => p.statusKehadiran === 'batal').length;
+  const selectedEventTitle = eventFilter === 'all' ? '' : (events.find(ev => ev.id === eventFilter)?.namaKegiatan || scopedParticipants[0]?.eventTitle || 'Kegiatan');
+  const selectedTpq = selectedTpqId ? tpqPrograms.find(p => String(p.id) === selectedTpqId) : undefined;
+
+  const backButton = (label: string, onClick: () => void) => (
+    <button type="button" onClick={onClick} className="inline-flex items-center gap-1.5 self-start rounded-xl border border-outline-variant/40 bg-surface-container-lowest px-3.5 py-2 text-[12px] font-semibold text-on-surface hover:bg-surface-container cursor-pointer">
+      <Icon name="arrow_back" className="text-[18px]" />{label}
+    </button>
+  );
 
   const sourceTabs = (
     <div className="inline-flex p-1 rounded-full bg-surface-container-low border border-outline-variant/30 self-start">
-      {([['event', 'Peserta Event'], ['tpq', 'Peserta Pendidikan TPQ']] as const).map(([key, label]) => (
+      {([['event', 'Peserta Kegiatan'], ['tpq', 'Peserta Pembelajaran']] as const).map(([key, label]) => (
         <button
           key={key}
           type="button"
@@ -308,17 +322,55 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
             <Icon name="groups" className="text-primary text-[26px]" />
             <h1 className="text-[20px] font-bold text-on-surface">Dashboard Data Peserta</h1>
           </div>
-          <p className="text-[13px] text-on-surface-variant mb-4">{isMitra ? 'Peserta yang mendaftar pada program Pendidikan TPQ yang Anda selenggarakan.' : 'Peserta yang mendaftar pada program Pendidikan TPQ dari seluruh mitra penyelenggara.'}</p>
+          <p className="text-[13px] text-on-surface-variant mb-4">{isMitra ? 'Peserta yang mendaftar pada program Pembelajaran yang Anda selenggarakan.' : 'Peserta yang mendaftar pada program Pembelajaran dari seluruh mitra penyelenggara.'}</p>
           {sourceTabs}
         </div>
-        <TPQRegistrations scope={scope} />
+        {selectedTpqId ? (
+          <>
+            {backButton('Kembali ke daftar pembelajaran', () => setSelectedTpqId(null))}
+            <div className="rounded-2xl border border-outline-variant/30 bg-surface-container-lowest px-5 py-4">
+              <p className="text-[12px] font-semibold text-on-surface-variant">Peserta pembelajaran</p>
+              <h2 className="text-[17px] font-bold text-on-surface">{selectedTpq?.namaProgram || 'Pembelajaran terpilih'}</h2>
+            </div>
+            <TPQRegistrations key={selectedTpqId} scope={scope} fixedProgramId={selectedTpqId} />
+          </>
+        ) : (
+          <TpqProgramPicker
+            programs={isMitra ? tpqPrograms.filter(p => p.mitraId === currentUser?.id || p.mitraOrg === currentUser?.organizationName) : tpqPrograms}
+            onSelect={setSelectedTpqId}
+          />
+        )}
+      </div>
+    );
+  }
+
+  // Tab Peserta Event: pilih kegiatan dulu, baru tampil peserta yang terdaftar di kegiatan tersebut.
+  if (eventFilter === 'all') {
+    return (
+      <div className="space-y-6">
+        <div className="bg-surface-container-lowest p-6 rounded-2xl border border-outline-variant/30 shadow-sm">
+          <div className="flex items-center gap-2 mb-1">
+            <Icon name="groups" className="text-primary text-[26px]" />
+            <h1 className="text-[20px] font-bold text-on-surface">Dashboard Data Peserta</h1>
+          </div>
+          <p className="text-[13px] text-on-surface-variant mb-4">
+            {isMitra ? 'Pilih kegiatan yang Anda selenggarakan untuk melihat peserta yang terdaftar.' : 'Pilih kegiatan untuk melihat peserta yang terdaftar.'}
+          </p>
+          {sourceTabs}
+        </div>
+        {isLoading
+          ? <div className="p-12 text-center text-on-surface-variant text-[13px]">Memuat data peserta...</div>
+          : <EventPicker events={events} participants={safeParticipants} onSelect={setEventFilter} />}
       </div>
     );
   }
 
   return (
     <div className="space-y-6">
-      <div className="flex">{sourceTabs}</div>
+      <div className="flex flex-wrap items-center gap-3">
+        {sourceTabs}
+        {backButton('Kembali ke daftar kegiatan', () => { setEventFilter('all'); setSearchQuery(''); setStatusFilter('all'); setDisabilityFilter('all'); })}
+      </div>
       {/* Toast Notification */}
       {feedback && (
         <div className={`fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl shadow-lg flex items-center gap-3 text-white ${
@@ -337,9 +389,7 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
             <h1 className="text-[20px] font-bold text-on-surface">Dashboard Data Peserta</h1>
           </div>
           <p className="text-[13px] text-on-surface-variant">
-            {isMitra
-              ? 'Data peserta pada event pelatihan yang Anda selenggarakan. Peserta event mitra lain tidak ditampilkan.'
-              : 'Pusat data terverifikasi santri, peserta pelatihan Al-Quran, pendamping, dan kebutuhan aksesibilitas inklusif.'}
+            Peserta yang terdaftar pada <b>{selectedEventTitle}</b>.
           </p>
         </div>
 
@@ -369,7 +419,7 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
         <div className="bg-surface-container-lowest p-5 rounded-xl border border-outline-variant/30 shadow-sm">
           <span className="text-on-surface-variant text-[12px] font-medium">Total Peserta Terdata</span>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-[26px] font-bold text-on-surface">{safeParticipants.length}</span>
+            <span className="text-[26px] font-bold text-on-surface">{scopedParticipants.length}</span>
             <span className="text-[12px] text-outline">Santri</span>
           </div>
         </div>
@@ -379,7 +429,7 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
           <div className="mt-2 flex items-baseline gap-2">
             <span className="text-[26px] font-bold text-emerald-600">{totalHadir}</span>
             <span className="text-[12px] text-emerald-700 font-medium">
-              ({safeParticipants.length > 0 ? Math.round((totalHadir / safeParticipants.length) * 100) : 0}%)
+              ({scopedParticipants.length > 0 ? Math.round((totalHadir / scopedParticipants.length) * 100) : 0}%)
             </span>
           </div>
         </div>
@@ -389,7 +439,7 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
           <div className="mt-2 flex items-baseline gap-2">
             <span className="text-[26px] font-bold text-blue-600">{totalTerdaftar}</span>
             <span className="text-[12px] text-blue-700 font-medium">
-              ({safeParticipants.length > 0 ? Math.round((totalTerdaftar / safeParticipants.length) * 100) : 0}%)
+              ({scopedParticipants.length > 0 ? Math.round((totalTerdaftar / scopedParticipants.length) * 100) : 0}%)
             </span>
           </div>
         </div>
@@ -399,7 +449,7 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
           <div className="mt-2 flex items-baseline gap-2">
             <span className="text-[26px] font-bold text-amber-600">{totalBatal}</span>
             <span className="text-[12px] text-amber-700 font-medium">
-              ({safeParticipants.length > 0 ? Math.round((totalBatal / safeParticipants.length) * 100) : 0}%)
+              ({scopedParticipants.length > 0 ? Math.round((totalBatal / scopedParticipants.length) * 100) : 0}%)
             </span>
           </div>
         </div>
@@ -458,19 +508,6 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
               <option value="batal">Batal</option>
             </select>
 
-            {/* Event Filter if events provided */}
-            {events.length > 0 && (
-              <select
-                value={eventFilter}
-                onChange={e => setEventFilter(e.target.value)}
-                className="py-2 px-3 text-[12px] bg-surface-container-low border border-outline-variant/40 rounded-xl text-on-surface focus:outline-none focus:ring-1 focus:ring-primary max-w-xs truncate"
-              >
-                <option value="all">Semua Event Pelatihan</option>
-                {events.map(ev => (
-                  <option key={ev.id} value={ev.id}>{ev.namaKegiatan}</option>
-                ))}
-              </select>
-            )}
           </div>
         </div>
 

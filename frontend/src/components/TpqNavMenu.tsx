@@ -7,8 +7,7 @@ import { Icon } from './Icon.tsx';
  *   Program TPQ
  *   ├─ Tuli  ─────────────► Program Al-Qur’an Braille
  *   └─ Tuli  ▸ (submenu)
- *        ├─ Program Al-Qur’an Isyarat Metode Kitabah
- *        ├─ Program Al-Qur’an Isyarat Metode Tilawah
+ *        ├─ Program Al-Qur’an Isyarat
  *        └─ Program Al-Qur’an Komunikasi Total
  *
  * Satu komponen untuk desktop (dropdown melayang) dan mobile (accordion).
@@ -43,8 +42,7 @@ export const TPQ_MENU: TpqMenuGroup[] = [
     label: 'Tuli',
     icon: 'sign_language',
     children: [
-      { label: 'Program Al-Qur’an Isyarat Metode Kitabah', jenis: 'isyarat', metode: 'kitabah' },
-      { label: 'Program Al-Qur’an Isyarat Metode Tilawah', jenis: 'isyarat', metode: 'tilawah' },
+      { label: 'Program Al-Qur’an Isyarat', jenis: 'isyarat' },
       { label: 'Program Al-Qur’an Komunikasi Total', jenis: 'isyarat', metode: 'komunikasi-total' },
     ],
   },
@@ -74,7 +72,9 @@ export const getKategoriOptions = (jenisPeserta: string): TpqSelection[] => {
 
 /** Samakan penulisan (spasi ganda, jenis tanda petik) agar data lama tetap cocok. */
 export const normalizeTpqLabel = (value: string) =>
-  String(value || '').replace(/['\u2018\u2019]/g, '\u2019').replace(/\s+/g, ' ').trim().replace(/^Pelatihan /i, 'Program ');
+  String(value || '').replace(/['\u2018\u2019]/g, '\u2019').replace(/\s+/g, ' ').trim().replace(/^Pelatihan /i, 'Program ')
+    // Data lama: Isyarat Metode Kitabah / Tilawah kini disatukan menjadi "Isyarat".
+    .replace(/Isyarat Metode (Kitabah|Tilawah)/i, 'Isyarat');
 
 /** Cari kategori resmi dari teks (mis. data lama). Mengembalikan undefined bila tidak cocok. */
 export const findKategori = (value: string): TpqSelection | undefined => {

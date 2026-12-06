@@ -38,6 +38,7 @@ import { EventDetailPage, parseEventRoute } from './components/EventDetailPage.t
 import { TPQDetailPage, parseTPQRoute } from './components/TPQHomeSection.tsx';
 import { TestPage, parseTestRoute } from './components/TestPage.tsx';
 import { EvaluasiPage, parseEvaluasiRoute } from './components/EvaluasiPage.tsx';
+import { HadirPage, parseHadirRoute } from './components/HadirPage.tsx';
 import { EvaluasiManagement } from './components/EvaluasiManagement.tsx';
 import { ArticleManagement } from './components/ArticleManagement.tsx';
 import { ContactManagement } from './components/ContactManagement.tsx';
@@ -69,6 +70,7 @@ export default function App() {
   const [tpqRoute, setTpqRoute] = useState(() => parseTPQRoute(window.location.hash));
   const [testRoute, setTestRoute] = useState(() => parseTestRoute(window.location.hash));
   const [evaluasiRoute, setEvaluasiRoute] = useState(() => parseEvaluasiRoute(window.location.hash));
+  const [hadirRoute, setHadirRoute] = useState(() => parseHadirRoute(window.location.hash));
 
   // Auth state
   const [currentUser, setCurrentUser] = useState<User | null>(null);
@@ -302,11 +304,13 @@ export default function App() {
       const tpq = parseTPQRoute(window.location.hash);
       const test = parseTestRoute(window.location.hash);
       const evaluasi = parseEvaluasiRoute(window.location.hash);
+      const hadir = parseHadirRoute(window.location.hash);
       setEventRoute(route);
       setTpqRoute(tpq);
       setTestRoute(test);
       setEvaluasiRoute(evaluasi);
-      if (route || tpq || test || evaluasi || invitation) setActiveView('events');
+      setHadirRoute(hadir);
+      if (route || tpq || test || evaluasi || hadir || invitation) setActiveView('events');
     };
 
     handleHash();
@@ -569,6 +573,11 @@ export default function App() {
   // Halaman Test peserta (#test/pretest | #test/postest): validasi email -> pilih event -> kerjakan soal.
   if (activeView === 'events' && testRoute) {
     return <TestPage tipe={testRoute.tipe} appSettings={appSettings} />;
+  }
+
+  // Halaman Absensi peserta (#hadir/<token>): isi email terdaftar -> kehadiran hari ini tercatat di daftar hadir.
+  if (activeView === 'events' && hadirRoute) {
+    return <HadirPage token={hadirRoute.token} appSettings={appSettings} />;
   }
 
   // Halaman Evaluasi peserta (#evaluasi/kegiatan | #evaluasi/narasumber): validasi email -> pilih event -> isi survei.
@@ -965,6 +974,8 @@ export default function App() {
                 onRequestedTabConsumed={() => setMitraRequestedTab(undefined)}
                 onProposalCreated={handleProposalCreated}
                 onProposalUpdated={handleProposalUpdated}
+                mitraOptions={users.filter(u => u.role === 'mitra' && !u.isLocked)}
+                onSuperadminEventCreated={() => setActiveView('manage_events')}
                 onOpenChangePassword={() => setIsChangePasswordModalOpen(true)}
                 onUserUpdated={handleUpdateAnyUser}
                 showToast={showToast}
@@ -1090,6 +1101,7 @@ export default function App() {
                 events={currentUser.role === 'mitra'
                   ? proposals.filter(p => p.mitraId === currentUser.id || p.mitraOrg === currentUser.organizationName)
                   : proposals}
+                tpqPrograms={tpqPrograms}
                 disabilities={disabilities}
                 onParticipantCreated={(newP) => {
                   setParticipants(prev => [newP, ...prev.filter(p => p.id !== newP.id)]);
@@ -1255,7 +1267,11 @@ export default function App() {
                 events={proposals}
                 onEventUpdated={handleProposalUpdated}
                 onEventDeleted={handleEventDeleted}
-                onOpenCreateModal={() => setActiveView('mitra')}
+                onOpenCreateModal={() => {
+                  // Super Admin langsung dibawa ke form tambah event (pilih mitra), bukan daftar event miliknya.
+                  if (currentUser.role === 'superadmin') setMitraRequestedTab('ajukan');
+                  setActiveView('mitra');
+                }}
               />
             ) : (
               <div className="max-w-md mx-auto px-4 py-16 text-center">

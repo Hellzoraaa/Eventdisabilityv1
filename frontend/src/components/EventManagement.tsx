@@ -3,6 +3,7 @@ import { Icon } from './Icon.tsx';
 import { SubmissionDetailModal, SubmissionSummary, DetailButton, eventToItem, type SubmissionItem } from './SubmissionShared.tsx';
 import { TrainingProposal, User } from '../types.ts';
 import { IndonesiaLocationFields } from './IndonesiaLocationFields.tsx';
+import { DaftarHadirModal } from './DaftarHadirModal.tsx';
 
 interface EventCategoryOption {
   id: string;
@@ -241,6 +242,7 @@ export const EventManagement: React.FC<EventManagementProps> = ({
   // Detail pengajuan (format sama dengan Persetujuan Pengajuan)
 
   const [detailItem, setDetailItem] = useState<SubmissionItem | null>(null);
+  const [attendanceEvent, setAttendanceEvent] = useState<TrainingProposal | null>(null);
 
 
   // Delete modal state
@@ -650,6 +652,16 @@ export const EventManagement: React.FC<EventManagementProps> = ({
                 {/* Action Buttons */}
                 <div className="flex flex-wrap gap-2 shrink-0">
                   <DetailButton kind="event" onClick={() => setDetailItem(eventToItem(ev))} />
+                  {ev.status === 'disetujui' && (
+                    <button
+                      onClick={() => setAttendanceEvent(ev)}
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[12px] font-semibold transition-colors cursor-pointer border border-emerald-200"
+                      title="Daftar hadir & link absensi peserta"
+                    >
+                      <Icon name="how_to_reg" className="text-[16px]" />
+                      <span>Daftar Hadir</span>
+                    </button>
+                  )}
                   <button
                     onClick={() => handleOpenEdit(ev)}
                     className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface text-[12px] font-semibold transition-colors cursor-pointer border border-outline-variant/30"
@@ -676,6 +688,7 @@ export const EventManagement: React.FC<EventManagementProps> = ({
       </div>
 
       {detailItem && <SubmissionDetailModal item={detailItem} onClose={() => setDetailItem(null)} />}
+      {attendanceEvent && <DaftarHadirModal eventId={attendanceEvent.id} eventName={attendanceEvent.namaKegiatan} canGenerate={attendanceEvent.status === 'disetujui'} onClose={() => setAttendanceEvent(null)} />}
 
       {/* EDIT EVENT MODAL */}
       {editingEvent && (

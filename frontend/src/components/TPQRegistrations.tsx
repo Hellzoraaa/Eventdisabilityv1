@@ -20,6 +20,8 @@ export interface TPQRegistration {
 interface Props {
   /** 'superadmin' menampilkan semua peserta + kolom Mitra; 'mitra' hanya peserta program miliknya (dibatasi di server). */
   scope: 'mitra' | 'superadmin';
+  /** Bila diisi, hanya menampilkan peserta program ini (dipilih dari daftar pembelajaran). */
+  fixedProgramId?: string;
 }
 
 const csvCell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
@@ -32,12 +34,12 @@ const formatDate = (iso: string) => {
     : d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
 };
 
-export const TPQRegistrations: React.FC<Props> = ({ scope }) => {
+export const TPQRegistrations: React.FC<Props> = ({ scope, fixedProgramId }) => {
   const [rows, setRows] = useState<TPQRegistration[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
-  const [programFilter, setProgramFilter] = useState('all');
+  const [programFilter, setProgramFilter] = useState(fixedProgramId ?? 'all');
   const [kategoriFilter, setKategoriFilter] = useState('all');
 
   const load = useCallback(async () => {
@@ -75,7 +77,7 @@ export const TPQRegistrations: React.FC<Props> = ({ scope }) => {
   }, [rows, search, programFilter, kategoriFilter]);
 
   const totalNetra = rows.filter(r => r.kategoriDisabilitas === 'Tunanetra').length;
-  const totalRungu = rows.filter(r => r.kategoriDisabilitas === 'Tunanetra').length;
+  const totalRungu = rows.filter(r => r.kategoriDisabilitas === 'Tuli').length;
 
   const exportCsv = () => {
     const header = ['No', 'Nama Lengkap', 'Usia', 'Jenis Kelamin', 'Alamat', 'Kategori Peserta', 'No WhatsApp', 'Email', 'Lembaga Pendidikan'];
@@ -121,13 +123,15 @@ export const TPQRegistrations: React.FC<Props> = ({ scope }) => {
           placeholder="Cari nama, WhatsApp, email, program…"
           className={`${inputCls} flex-1 min-w-0`}
         />
-        <select value={programFilter} onChange={e => setProgramFilter(e.target.value)} className={inputCls}>
-          <option value="all">Semua Lembaga Pendidikan</option>
-          {programs.map(([id, name]) => <option key={id} value={id}>{name.length > 40 ? `${name.slice(0, 40)}…` : name}</option>)}
-        </select>
+        {!fixedProgramId && (
+          <select value={programFilter} onChange={e => setProgramFilter(e.target.value)} className={inputCls}>
+            <option value="all">Semua Lembaga Pendidikan</option>
+            {programs.map(([id, name]) => <option key={id} value={id}>{name.length > 40 ? `${name.slice(0, 40)}…` : name}</option>)}
+          </select>
+        )}
         <select value={kategoriFilter} onChange={e => setKategoriFilter(e.target.value)} className={inputCls}>
           <option value="all">Semua Kategori</option>
-          <option value="Tuli">Tuli</option>
+          <option value="Tunanetra">Tunanetra</option>
           <option value="Tuli">Tuli</option>
           <option value="Tunanetra dan Tuli">Tunanetra dan Tuli</option>
         </select>

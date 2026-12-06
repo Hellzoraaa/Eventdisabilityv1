@@ -192,7 +192,7 @@ export const ArticleManagement: React.FC = () => {
     event.preventDefault();
     const html = event.clipboardData.getData('text/html');
     const plain = event.clipboardData.getData('text/plain');
-    const safeHtml = html ? sanitizePastedHtml(html) : '';
+    const safeHtml = html ? sanitizePastedHtml(html, uploadedFonts.map((f) => f.family)) : '';
     if (safeHtml && safeHtml.trim()) {
       document.execCommand('insertHTML', false, safeHtml);
     } else {

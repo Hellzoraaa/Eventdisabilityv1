@@ -13,7 +13,10 @@ const DROP_WITH_CONTENT = new Set([
   'script', 'style', 'iframe', 'object', 'embed', 'noscript', 'template', 'link', 'meta', 'form', 'svg', 'math',
 ]);
 
-const FONT_FAMILY_RE = /^(?:[\p{L}\p{N} _,"'-]{1,200}|inherit|initial|unset)$/u;
+// Nama font asli sering memuat titik, tanda kurung, atau plus (mis. "Braille 6-dot (Regular)"); semuanya diizinkan
+// selama tidak ada pola yang berbahaya di CSS.
+const FONT_FAMILY_RE = /^(?:[\p{L}\p{N} _,.+&()"'-]{1,200}|inherit|initial|unset)$/u;
+const FONT_FAMILY_UNSAFE_RE = /url\s*\(|expression\s*\(|javascript|@import/i;
 const FONT_SIZE_RE = /^\d{1,3}(\.\d+)?(px|pt|em|rem|%)$/;
 const COLOR_RE = /^(#[0-9a-f]{3,8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*(,\s*(0|1|0?\.\d+)\s*)?\)|[a-z]{3,20})$/i;
 
@@ -27,7 +30,7 @@ function cleanStyle(raw: string): string {
     const value = part.slice(idx + 1).trim().replace(/\s*!important$/i, '');
     if (!value) continue;
     switch (prop) {
-      case 'font-family': if (FONT_FAMILY_RE.test(value)) out.push(`font-family: ${value}`); break;
+      case 'font-family': if (FONT_FAMILY_RE.test(value) && !FONT_FAMILY_UNSAFE_RE.test(value)) out.push(`font-family: ${value}`); break;
       case 'font-size': if (FONT_SIZE_RE.test(value)) out.push(`font-size: ${value}`); break;
       case 'color': if (COLOR_RE.test(value)) out.push(`color: ${value}`); break;
       case 'background-color': if (COLOR_RE.test(value)) out.push(`background-color: ${value}`); break;
@@ -147,18 +150,92 @@ export function toDisplayHtml(value: string): string {
 }
 
 
+/** Kunci perbandingan nama font: huruf kecil tanpa spasi/tanda baca ("LPMQ-Isep Misbah" == "lpmq isepmisbah"). */
+const fontKey = (name: string) => name.toLowerCase().replace(/["']/g, '').replace(/[^\p{L}\p{N}]/gu, '');
+
+/**
+ * Cocokkan daftar font-family hasil paste (mis. dari Word) dengan font yang sudah diunggah.
+ * Mengembalikan nama font unggahan yang persis, atau null bila tidak ada yang cocok.
+ */
+export function matchKnownFont(cssFamilyList: string, knownFamilies: string[]): string | null {
+  if (!cssFamilyList || !knownFamilies.length) return null;
+  const known = knownFamilies.map((family) => ({ family, key: fontKey(family) })).filter((item) => item.key);
+  for (const part of cssFamilyList.split(',')) {
+    const key = fontKey(part);
+    if (!key) continue;
+    const exact = known.find((item) => item.key === key);
+    if (exact) return exact.family;
+    // Word kadang menambah/mengurangi akhiran seperti "Regular"; cocokkan awalan bila cukup panjang.
+    if (key.length >= 5) {
+      const near = known.find((item) => item.key.length >= 5 && (item.key.startsWith(key) || key.startsWith(item.key)));
+      if (near) return near.family;
+    }
+  }
+  return null;
+}
+
+const RTL_CHAR_RE = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
+
+/**
+ * Word menaruh sebagian font di blok <style> (class seperti .MsoNormal / span.Xyz), dan font untuk teks Arab
+ * di mso-bidi-font-family. Keduanya hilang saat HTML dibersihkan. Di sini font yang dikenal (hasil unggahan:
+ * isyarat, LPMQ, Braille) dipindahkan menjadi inline style sebelum pembersihan.
+ */
+function inlineKnownFontsFromWord(html: string, knownFamilies: string[]): string {
+  if (!knownFamilies.length || typeof DOMParser === 'undefined') return html;
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+
+  const fromClass = new Map<Element, string>();
+  const cssText = Array.from(doc.querySelectorAll('style'))
+    .map((node) => node.textContent || '')
+    .join('\n')
+    .replace(/<!--|-->/g, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '');
+  const ruleRe = /([^{}]+)\{([^{}]*)\}/g;
+  let rule: RegExpExecArray | null;
+  while ((rule = ruleRe.exec(cssText))) {
+    const selectorList = rule[1].trim();
+    if (!selectorList || selectorList.startsWith('@')) continue;
+    const decl = rule[2].match(/(?:^|;)\s*font-family\s*:\s*([^;]+)/i);
+    if (!decl) continue;
+    const family = matchKnownFont(decl[1], knownFamilies);
+    if (!family) continue;
+    for (const selector of selectorList.split(',')) {
+      try { doc.body.querySelectorAll(selector.trim()).forEach((el) => fromClass.set(el, family)); } catch { /* selector khusus Word diabaikan */ }
+    }
+  }
+
+  doc.body.querySelectorAll<HTMLElement>('*').forEach((el) => {
+    const style = el.getAttribute('style') || '';
+    const inline = style.match(/(?:^|;)\s*font-family\s*:\s*([^;]+)/i);
+    // Font inline yang sudah dikenal ditangani di sanitizePastedHtml.
+    if (inline && matchKnownFont(inline[1], knownFamilies)) return;
+
+    // Teks Arab di Word dirender dengan font "bidi"; font inline-nya (mis. Times New Roman) hanya untuk huruf Latin.
+    const bidi = style.match(/mso-bidi-font-family\s*:\s*([^;]+)/i);
+    const ownText = Array.from(el.childNodes).some((n) => n.nodeType === Node.TEXT_NODE && RTL_CHAR_RE.test(n.textContent || ''));
+    let family = bidi && ownText ? matchKnownFont(bidi[1], knownFamilies) : null;
+    if (!family && !inline) family = fromClass.get(el) ?? null;
+    if (family) el.style.setProperty('font-family', `"${family}"`);
+  });
+  return doc.body.innerHTML;
+}
+
 /**
  * Normalize and sanitize rich clipboard HTML (especially Microsoft Word).
  * Keep font-family metadata so uploaded accessibility fonts remain attached to pasted text.
+ * `knownFamilies` = nama font yang sudah diunggah; nama dari Word dicocokkan ke nama tersebut.
  */
-export function sanitizePastedHtml(html: string): string {
+export function sanitizePastedHtml(html: string, knownFamilies: string[] = []): string {
   if (!html) return '';
-  const cleaned = sanitizeRichHtml(html);
+  const cleaned = sanitizeRichHtml(inlineKnownFontsFromWord(html, knownFamilies));
   if (typeof DOMParser === 'undefined') return cleaned;
   const doc = new DOMParser().parseFromString(`<body>${cleaned}</body>`, 'text/html');
   doc.body.querySelectorAll<HTMLElement>('[style]').forEach((node) => {
-    const family = node.style.getPropertyValue('font-family');
+    let family = node.style.getPropertyValue('font-family');
     if (!family) return;
+    const known = matchKnownFont(family, knownFamilies);
+    if (known) family = `"${known}", sans-serif`;
     node.style.setProperty('font-family', family, 'important');
     // Apply the selected family to nested Word spans/b/i nodes too.
     node.querySelectorAll<HTMLElement>('*').forEach((child) => {

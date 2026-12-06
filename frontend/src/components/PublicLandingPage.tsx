@@ -2372,7 +2372,9 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
               </a>
 
               <a
-                href="mailto:lajnah@kemenag.go.id"
+                href="https://mail.google.com/mail/?view=cm&fs=1&to=lajnah@kemenag.go.id&su=Bantuan%20Layanan%20Al-Qur%27an%20Inklusif"
+                target="_blank"
+                rel="noopener noreferrer"
                 className="p-3.5 rounded-2xl bg-white border border-slate-200 hover:border-[#006316]/50 shadow-2xs hover:shadow-xs transition-all flex items-center gap-3 group cursor-pointer"
               >
                 <div className="w-10 h-10 rounded-xl bg-emerald-50 text-[#006316] group-hover:bg-[#006316] group-hover:text-white transition-colors flex items-center justify-center shrink-0">
@@ -2808,8 +2810,16 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
               </h4>
               <ul className="space-y-2.5 text-[13px] text-slate-400">
                 <li>Al-Qur'an Braille </li>
-                <li>Al-Qur'an Isyarat Metode Kitabah </li>
-                <li>Al-Qur'an Isyarat Metode Tilawah </li>
+                <li>
+                  <a
+                    href="https://quran.kemenag.go.id"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="hover:text-white transition-colors"
+                  >
+                    Al-Qur'an Isyarat
+                  </a>
+                </li>
                 <li>Al-Qur'an Komunikasi Total </li>
               </ul>
             </div>
@@ -2830,7 +2840,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                     WhatsApp Hotline
                   </a>
                 </li>
-                <li><a href="mailto:lajnah@kemenag.go.id" className="hover:text-white transition-colors">Email Dukungan</a></li>
+                <li><a href="https://mail.google.com/mail/?view=cm&fs=1&to=lajnah@kemenag.go.id&su=Bantuan%20Layanan%20Al-Qur%27an%20Inklusif" target="_blank" rel="noopener noreferrer" className="hover:text-white transition-colors">Email Dukungan</a></li>
                 <li>Alamat Sekretariat Layanan Inklusif</li>
                 <li>
                   <button
