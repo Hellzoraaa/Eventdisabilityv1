@@ -326,6 +326,7 @@ CALL sp_add_column_if_missing('training_proposals', 'waktu_mulai',       'TIME N
 CALL sp_add_column_if_missing('training_proposals', 'waktu_selesai',     'TIME NULL AFTER `waktu_mulai`');
 CALL sp_add_column_if_missing('training_proposals', 'foto_dokumentasi',  'LONGTEXT NULL AFTER `kebutuhan_peserta`');
 CALL sp_add_column_if_missing('training_proposals', 'link_grup_wa',      'VARCHAR(255) NULL AFTER `link_pendaftaran`');
+CALL sp_add_column_if_missing('training_proposals', 'narasumber',        'TEXT NULL');
 
 -- participants
 CALL sp_add_column_if_missing('participants', 'link_sent', 'TINYINT(1) NOT NULL DEFAULT 0 AFTER `status_kehadiran`');
@@ -449,6 +450,28 @@ CREATE TABLE IF NOT EXISTS articles (
 
 -- Untuk database yang sudah ada sebelumnya (server juga menambahkan kolom ini otomatis saat start):
 -- ALTER TABLE articles ADD COLUMN cover_image MEDIUMTEXT NULL AFTER content;
+
+-- Kontak & Bantuan: pesan dari formulir "Hubungi Kami" (server juga membuat tabel ini otomatis saat start).
+CREATE TABLE IF NOT EXISTS contact_messages (
+  id VARCHAR(36) NOT NULL,
+  ticket_id VARCHAR(20) NOT NULL,
+  name VARCHAR(120) NOT NULL,
+  email VARCHAR(160) NOT NULL,
+  phone VARCHAR(40) DEFAULT NULL,
+  sender_role ENUM('peserta','pendamping','mitra','umum') NOT NULL DEFAULT 'umum',
+  disability_type VARCHAR(120) DEFAULT NULL,
+  topic VARCHAR(200) NOT NULL,
+  message TEXT NOT NULL,
+  needs_accessible_format TINYINT(1) NOT NULL DEFAULT 0,
+  status ENUM('baru','diproses','selesai') NOT NULL DEFAULT 'baru',
+  admin_note TEXT DEFAULT NULL,
+  handled_by VARCHAR(100) DEFAULT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_contact_ticket (ticket_id),
+  KEY idx_contact_status_created (status, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS article_settings (
   setting_key VARCHAR(50) NOT NULL,

@@ -910,28 +910,45 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
     return day >= 1 && day <= 5 && hour >= 8 && hour < 17;
   }, []);
 
-  const handleContactSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setContactLoading(true);
-    const generatedTicket = 'CS-' + Math.floor(100000 + Math.random() * 900000);
-    setContactTicketId(generatedTicket);
+  const [contactError, setContactError] = useState('');
 
-    setTimeout(() => {
-      setContactLoading(false);
-      setContactSuccess(true);
-      if (onLogAction) {
-        onLogAction(
-          'Pesan Kontak Layanan',
-          'support',
-          `Pengunjung "${contactName}" (${contactEmail}, ${contactPhone || '-'}) [${contactSenderRole}] tiket #${generatedTicket} topik "${contactTopic}" (${contactDisabilityType}).`,
-          'info'
-        );
+  const handleContactSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (contactLoading) return;
+    setContactLoading(true);
+    setContactError('');
+    try {
+      const apiBase = (import.meta as any).env?.VITE_API_URL || '';
+      const response = await fetch(`${apiBase}/api/public/contact`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: contactName,
+          email: contactEmail,
+          phone: contactPhone,
+          topic: contactTopic,
+          senderRole: contactSenderRole,
+          disabilityType: contactDisabilityType,
+          message: contactMessage,
+          needsAccessibleFormat: contactDisabilityFormat,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ticketId) {
+        throw new Error(data.error || 'Pesan gagal dikirim. Silakan coba lagi.');
       }
-    }, 700);
+      setContactTicketId(data.ticketId);
+      setContactSuccess(true);
+    } catch (error) {
+      setContactError(error instanceof Error ? error.message : 'Pesan gagal dikirim. Silakan coba lagi.');
+    } finally {
+      setContactLoading(false);
+    }
   };
 
   const handleResetContactForm = () => {
     setContactSuccess(false);
+    setContactError('');
     setContactName('');
     setContactEmail('');
     setContactPhone('');
@@ -2340,7 +2357,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
             {/* Quick Official Contact Highlights (WhatsApp & Email Info) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <a
-                href="https://wa.me/+628111997125?text=Halo%20Tim%20Disability%20Event,%20saya%20ingin%20berkonsultasi"
+                href="https://wa.me/628111997125?text=Halo%20Tim%20Disability%20Event,%20saya%20ingin%20berkonsultasi"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="p-3.5 rounded-2xl bg-white border border-slate-200 hover:border-[#006316]/50 shadow-2xs hover:shadow-xs transition-all flex items-center gap-3 group cursor-pointer"
@@ -2619,6 +2636,12 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                   />
                 </div>
 
+                {contactError && (
+                  <div role="alert" className="px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-[12.5px]">
+                    {contactError}
+                  </div>
+                )}
+
                 {/* SUBMIT BUTTON - GREEN #006316 */}
                 <div className="pt-2">
                   <button
@@ -2681,7 +2704,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                 </span>
               </div>
               <p className="text-[13px] text-slate-400 leading-relaxed max-w-sm">
-                Platform Yang Menghubungkan Peeserta Dengan Penyelenggara Pembelejaran Al'Qur'an Braille Dan Isyarat. Menyediakan Informasi Peltihan, Pendaftaran, Materi Pembelajaran Serta Integrasi Dan Kegiatan.
+                Platform yang Menghubungkan Peserta dengan Penyelenggara Pembelajaran Al-Qur'an Braille dan Isyarat, Menyediakan Informasi Kegiatan Pelatihan, Pendidikan dan Materi Pembelajaran.
               </p>
               <div className="flex items-center gap-4 pt-1">
                 {/* Facebook */}
@@ -2769,11 +2792,11 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
               </h4>
               <ul className="space-y-2.5 text-[13px] text-slate-400">
                 <li><a href="#tentang-kami" className="hover:text-white transition-colors">Tentang Kami</a></li>
-                <li><a href="#katalog-event" className="hover:text-white transition-colors">Cari Event & Pelatihan</a></li>
-                <li><a href="#program-tpq" className="hover:text-white transition-colors">Pendidikan Disabilitas </a></li>
+                <li><a href="#katalog-event" className="hover:text-white transition-colors">Cari Kegiatan</a></li>
+                <li><a href="#program-tpq" className="hover:text-white transition-colors">Pembelajaran Al-Qur'an Inklusif</a></li>
                 <li><a href="#peta-lokasi" className="hover:text-white transition-colors">Peta Persebaran Lokasi</a></li>
-                <li><a href="#mitra" className="hover:text-white transition-colors">Mitra & Yayasan Al-Qur'an </a></li>
-                <li><a href="#artikel" className="hover:text-white transition-colors">Artikel & Panduan Inklusi</a></li>
+                <li><a href="#mitra" className="hover:text-white transition-colors">Mitra Penyelenggara</a></li>
+                <li><a href="#artikel" className="hover:text-white transition-colors">Materi</a></li>
                 <li><a href="#kontak-kami" className="hover:text-white transition-colors">Kontak & Bantuan Layanan</a></li>
               </ul>
             </div>
@@ -2781,7 +2804,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
             {/* Column 2: Aksesibilitas */}
             <div>
               <h4 className="text-[12px] font-bold uppercase tracking-wider text-slate-300 mb-4">
-                Pendidikan Disabilitas
+                Al-Qur'an Inklusif
               </h4>
               <ul className="space-y-2.5 text-[13px] text-slate-400">
                 <li>Al-Qur'an Braille </li>
@@ -2797,8 +2820,17 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                 LAYANAN BANTUAN
               </h4>
               <ul className="space-y-2.5 text-[13px] text-slate-400">
-                <li>WhatsApp Hotline Disabilitas</li>
-                <li>Email Dukungan</li>
+                <li>
+                  <a
+                    href="https://wa.me/628111997125?text=Halo%20Tim%20Disability%20Event,%20saya%20ingin%20berkonsultasi"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="hover:text-white transition-colors"
+                  >
+                    WhatsApp Hotline
+                  </a>
+                </li>
+                <li><a href="mailto:lajnah@kemenag.go.id" className="hover:text-white transition-colors">Email Dukungan</a></li>
                 <li>Alamat Sekretariat Layanan Inklusif</li>
                 <li>
                   <button

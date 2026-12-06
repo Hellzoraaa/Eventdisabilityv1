@@ -14,11 +14,14 @@ interface HeaderProps {
     | 'manage_events'
     | 'manage_tpq'
     | 'bank_soal'
+    | 'evaluasi'
     | 'kosakata'
     | 'approvals'
     | 'participants'
     | 'disabilities'
-    | 'settings';
+    | 'settings'
+    | 'articles'
+    | 'contacts';
   currentUser: User | null;
   appSettings?: ApplicationSettings;
   selectedPeriod?: string;
@@ -92,17 +95,19 @@ export const Header: React.FC<HeaderProps> = ({
       case 'mitra':
         return 'Beranda: Event For Disability to Qur\'an';
       case 'map':
-        return 'Dashboard Peta Mitra & Yayasan';
+        return 'Dashboard Peta Mitra';
       case 'events':
-        return 'Beranda: Event Pelatihan & Peta Mitra & Yayasan';
+        return 'Beranda: Kegiatan & Peta Mitra';
       case 'manage_events':
-        return 'Kelola Event';
+        return 'Kelola Kegiatan';
       case 'manage_tpq':
-        return 'Kelola Pendidikan';
+        return 'Kelola Pembelajaran';
       case 'bank_soal':
         return 'Bank Soal';
+      case 'evaluasi':
+        return 'Evaluasi Kegiatan & Narasumber';
       case 'kosakata':
-        return 'Kosakata Isyarat Keislaman';
+        return 'Kosaisyarat Keislaman';
       case 'approvals':
         return 'Persetujuan Pengajuan';
       case 'participants':
@@ -115,6 +120,10 @@ export const Header: React.FC<HeaderProps> = ({
         return 'Laporan & Statistik Sistem';
       case 'settings':
         return 'Application Setting';
+      case 'articles':
+        return 'Manajemen Materi';
+      case 'contacts':
+        return 'Kontak & Bantuan';
       default:
         return 'Beranda: Event For Disability to Qur\'an';
     }

@@ -669,6 +669,7 @@ export const EventDetailPage: React.FC<EventDetailPageProps> = ({
                   ['Kota / Kabupaten', event.kota],
                   ['Kuota Peserta', `${kuotaMax} peserta`],
                   ['Batas Pendaftaran', formatTanggal(event.batasPendaftaran)],
+                  ['Narasumber', (event.narasumber || []).join(', ')],
                   ['Benefit', event.benefit],
                 ].filter(([, value]) => value && String(value).trim()).map(([label, value]) => (
                   <div key={String(label)} className="rounded-xl bg-slate-50 border border-slate-100 p-3">

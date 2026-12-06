@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignCenter, AlignLeft, AlignRight, Bold, FileText, ImagePlus, Italic,
   Link2, List, ListOrdered, Plus, Redo2, Save, Search, Send, Table2,
-  Trash2, Underline, Undo2, Type, Eye, Pencil, X, ImageIcon, Upload, Maximize2, Minimize2,
+  Trash2, Underline, Undo2, Type, Eye, EyeOff, Pencil, X, ImageIcon, Upload, Maximize2, Minimize2,
 } from 'lucide-react';
 import {
   FONT_ACCEPT, FONT_MAX_MB, fontFamilyFromFileName, isFontFile, loadArticleFonts,
@@ -149,6 +149,7 @@ function formatDate(iso: string) {
 
 export const ArticleManagement: React.FC = () => {
   const [articles, setArticles] = useState<Article[]>([]);
+  const [listOpen, setListOpen] = useState(true);
   const [categories, setCategories] = useState<string[]>(DEFAULT_CATEGORIES);
   const [fonts, setFonts] = useState<string[]>(DEFAULT_FONTS);
 
@@ -1104,10 +1105,10 @@ export const ArticleManagement: React.FC = () => {
         <div>
           <h1 className="flex items-center gap-2 text-xl font-semibold text-slate-900">
             <FileText aria-hidden="true" className="h-5 w-5" />
-            Kelola artikel
+            Kelola Materi
           </h1>
           <p className="text-sm text-slate-600">
-            Tulis, ubah, dan terbitkan artikel pedoman Braille dan bahasa isyarat.
+            Tulis, ubah, dan terbitkan artikel materi Al-Qur’an Braille dan Isyarat.
           </p>
         </div>
 
@@ -1164,9 +1165,24 @@ export const ArticleManagement: React.FC = () => {
           aria-labelledby="article-list-heading"
           className="space-y-3 rounded-lg border border-slate-200 bg-white p-4"
         >
-          <h2 id="article-list-heading" className="text-base font-semibold text-slate-900">
-            Daftar artikel
-          </h2>
+          <div className="flex items-center justify-between gap-3">
+            <h2 id="article-list-heading" className="text-base font-semibold text-slate-900">
+              Daftar artikel{!listOpen && ` (${articles.length})`}
+            </h2>
+            <button
+              type="button"
+              aria-expanded={listOpen}
+              aria-controls="article-list-body"
+              onClick={() => setListOpen((open) => !open)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            >
+              {listOpen ? <EyeOff aria-hidden="true" className="h-3.5 w-3.5" /> : <Eye aria-hidden="true" className="h-3.5 w-3.5" />}
+              {listOpen ? 'Sembunyikan' : 'Tampilkan'}
+            </button>
+          </div>
+
+          {listOpen && (
+            <div id="article-list-body" className="space-y-3">
 
           <div className="relative">
             <label htmlFor="article-search" className="sr-only">
@@ -1280,6 +1296,8 @@ export const ArticleManagement: React.FC = () => {
                 </li>
               ))}
             </ul>
+          )}
+            </div>
           )}
         </section>
 

@@ -261,6 +261,9 @@ function mapDbEvent(row: any): TrainingProposal {
     linkPendaftaran: row.link_pendaftaran ?? undefined,
     publishMode: row.publish_mode ?? 'public',
     invitationToken: row.invitation_token ?? undefined,
+    namaPretest: row.nama_pretest ?? undefined,
+    namaPostest: row.nama_postest ?? undefined,
+    narasumber: jsonParse<string[]>(row.narasumber, []),
     isAktif: Boolean(row.is_aktif),
     jumlahPendaftar: Number(row.jumlah_pendaftar ?? 0),
     mitraLogo: row.mitra_logo ?? row.mitraLogo ?? row.userOrgLogo ?? undefined,
@@ -547,6 +550,7 @@ const auditModuleForPath = (pathname: string): string => {
   if (pathname.includes('/bank-soal')) return 'bank-soal';
   if (pathname.includes('/kosakata-isyarat')) return 'kosakata-isyarat';
   if (pathname.includes('/test/')) return 'assessment';
+  if (pathname.includes('/evaluasi')) return 'evaluasi';
   if (pathname.includes('/app-settings')) return 'settings';
   return 'system';
 };
@@ -571,7 +575,7 @@ app.use('/api', (req, res, next) => {
     (pathname === '/events' && method === 'POST') || /\/events\/[^/]+\/(approve|reject)$/.test(pathname) ||
     /\/tpq\/[^/]+\/(approve|reject|publish)$/.test(pathname);
   if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) || pathname.startsWith('/logs') ||
-      pathname === '/public/visit' || pathname === '/test/lookup' || hasDedicatedAudit) {
+      pathname === '/public/visit' || pathname === '/test/lookup' || pathname === '/evaluasi/lookup' || hasDedicatedAudit) {
     return next();
   }
 
@@ -1705,6 +1709,21 @@ app.post('/api/events', async (req, res) => {
   }
 });
 
+// Rapikan daftar narasumber: hanya string, spasi dirapikan, tanpa duplikat (tidak peka huruf besar/kecil).
+function sanitizeNarasumber(raw: unknown): string[] {
+  const list = Array.isArray(raw) ? raw : [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of list) {
+    const nama = String(item ?? '').replace(/\s+/g, ' ').trim().slice(0, 150);
+    if (!nama || seen.has(nama.toLowerCase())) continue;
+    seen.add(nama.toLowerCase());
+    out.push(nama);
+    if (out.length >= 30) break;
+  }
+  return out;
+}
+
 app.put('/api/events/:id', async (req, res) => {
   try {
     const id = String(req.params.id);
@@ -1782,6 +1801,31 @@ app.put('/api/events/:id', async (req, res) => {
       ]
     );
 
+    if (body.namaPretest !== undefined || body.namaPostest !== undefined) {
+      const uid = readSessionUserId(req);
+      const actor = uid ? await getUserById(uid) : null;
+      if (actor?.role === 'superadmin') {
+        const sets: string[] = []; const vals: any[] = [];
+        for (const [field, col, tipe] of [['namaPretest', 'nama_pretest', 'pretest'], ['namaPostest', 'nama_postest', 'postest']] as const) {
+          if (body[field] === undefined) continue;
+          if (!String(body[field] ?? '').trim()) continue; // kosong = tidak diubah
+          const nama = await resolvePaketNama(pool, tipe, body[field]);
+          if (!nama) return res.status(400).json({ error: `Nama ${tipe === 'pretest' ? 'Pretest' : 'Postest'} tidak ditemukan di Bank Soal.` });
+          sets.push(`${col}=?`); vals.push(nama);
+        }
+        if (sets.length) await pool.query(`UPDATE training_proposals SET ${sets.join(', ')} WHERE proposal_id_string=?`, [...vals, id]);
+      }
+    }
+
+    // Nama narasumber hanya boleh diubah Super Admin; kosong (array kosong) berarti daftar dikosongkan.
+    if (body.narasumber !== undefined) {
+      const uid = readSessionUserId(req);
+      const actor = uid ? await getUserById(uid) : null;
+      if (actor?.role === 'superadmin') {
+        await pool.query('UPDATE training_proposals SET narasumber=? WHERE proposal_id_string=?', [JSON.stringify(sanitizeNarasumber(body.narasumber)), id]);
+      }
+    }
+
     const event = await getEventById(id);
     return res.json({ success: true, proposal: event, event });
   } catch (error) {
@@ -1806,6 +1850,14 @@ app.delete('/api/events/:id', async (req, res) => {
   }
 });
 
+// Nama pretest/postest event harus berupa nama paket yang ada di Bank Soal (jenis tes yang sesuai).
+async function resolvePaketNama(pool: any, tipe: 'pretest' | 'postest', raw: unknown): Promise<string | null> {
+  const nama = String(raw ?? '').replace(/\s+/g, ' ').trim();
+  if (!nama) return null;
+  const [rows] = await pool.query('SELECT nama FROM bank_soal_paket WHERE tipe=? AND LOWER(nama)=LOWER(?) LIMIT 1', [tipe, nama]);
+  return (rows as any[])[0]?.nama ?? null;
+}
+
 app.post('/api/events/:id/approve', async (req, res) => {
   try {
     const id = String(req.params.id);
@@ -1818,6 +1870,10 @@ app.post('/api/events/:id/approve', async (req, res) => {
     const frontendOrigin = String(process.env.FRONTEND_URL || req.get('origin') || origin).replace(/\/$/, '');
     const pool = await getPool();
     await ensureEventPublicationColumns(pool);
+    const namaPretest = await resolvePaketNama(pool, 'pretest', req.body?.namaPretest);
+    const namaPostest = await resolvePaketNama(pool, 'postest', req.body?.namaPostest);
+    if (!namaPretest) return res.status(400).json({ error: 'Tentukan nama Pretest untuk event ini. Pilih dari paket yang sudah dibuat di Bank Soal.' });
+    if (!namaPostest) return res.status(400).json({ error: 'Tentukan nama Postest untuk event ini. Pilih dari paket yang sudah dibuat di Bank Soal.' });
     if (requestedPublishMode === 'private') {
       const categoryId = String(event.eventCategoryId || '').trim();
       if (!categoryId) return res.status(400).json({ error: 'Event belum memiliki kategori. Lengkapi kategori event sebelum menyetujui sebagai Event Terbatas.' });
@@ -1832,9 +1888,9 @@ app.post('/api/events/:id/approve', async (req, res) => {
       `UPDATE training_proposals
        SET status='disetujui', publish_mode=?, kuota_disetujui=?, link_pendaftaran=?, invitation_token=?,
            tanggal_persetujuan=CURRENT_TIMESTAMP, is_aktif=TRUE,
-           alasan_penolakan=NULL, updated_at=CURRENT_TIMESTAMP
+           alasan_penolakan=NULL, nama_pretest=?, nama_postest=?, updated_at=CURRENT_TIMESTAMP
        WHERE proposal_id_string=?`,
-      [requestedPublishMode, quota, link, token, id]
+      [requestedPublishMode, quota, link, token, namaPretest, namaPostest, id]
     );
     const updated = await getEventById(id);
     await addSystemLog('Super Administrator', 'superadmin', 'Verifikasi Event Pelatihan', 'events', `Event ${updated?.namaKegiatan ?? id} disetujui.`, 'success');
@@ -3044,8 +3100,63 @@ async function ensureColumn(pool: any, table: string, column: string, ddl: strin
   if (!Number((cols as any[])[0]?.n)) await pool.query(`ALTER TABLE \`${table}\` ADD COLUMN \`${column}\` ${ddl}`);
 }
 
+// Pertanyaan awal evaluasi (hanya diisi bila tabel masih kosong). Super Admin dapat mengubahnya di menu Evaluasi.
+async function seedEvaluasiPertanyaan(pool: any) {
+  const [cnt] = await pool.query('SELECT COUNT(*) AS n FROM evaluasi_pertanyaan');
+  if (Number((cnt as any[])[0]?.n)) return;
+  const defaults: Record<'kegiatan' | 'narasumber', string[]> = {
+    kegiatan: [
+      'Tujuan dan materi kegiatan disampaikan dengan jelas.',
+      'Materi kegiatan sesuai dengan kebutuhan saya.',
+      'Waktu dan durasi pelaksanaan kegiatan sudah tepat.',
+      'Panitia melayani peserta dengan baik dan responsif.',
+      'Fasilitas dan platform kegiatan mendukung kelancaran acara.',
+      'Kegiatan ini aksesibel dan ramah bagi peserta disabilitas.',
+      'Secara keseluruhan, saya puas dengan kegiatan ini.',
+    ],
+    narasumber: [
+      'Narasumber menguasai materi yang disampaikan.',
+      'Narasumber menyampaikan materi dengan jelas dan mudah dipahami.',
+      'Narasumber menggunakan metode dan media yang sesuai bagi peserta disabilitas.',
+      'Narasumber memberi kesempatan bertanya dan menjawab dengan baik.',
+      'Narasumber mengelola waktu dengan baik.',
+      'Secara keseluruhan, saya puas dengan penyampaian narasumber.',
+    ],
+  };
+  for (const jenis of ['kegiatan', 'narasumber'] as const) {
+    for (let i = 0; i < defaults[jenis].length; i++) {
+      await pool.query('INSERT INTO evaluasi_pertanyaan (pertanyaan_id_string, jenis, teks, urutan) VALUES (?,?,?,?)',
+        [`evq_${Date.now()}_${jenis[0]}${i}_${Math.random().toString(36).slice(2, 5)}`, jenis, defaults[jenis][i], i + 1]);
+    }
+  }
+}
+
+// Soal lama (sebelum ada paket) dipindahkan ke paket otomatis agar tetap bisa dipakai peserta.
+// Satu paket per kombinasi (jenis tes, event). Kategori awal 'isyarat'; Super Admin dapat mengubahnya lewat "Ubah Paket".
+// Soal bertipe 'latihan' tidak dipindahkan (tidak dipakai di test peserta). Aman dijalankan berulang.
+async function migrateLegacySoalToPaket(pool: any) {
+  const [groups] = await pool.query(
+    `SELECT b.tipe, b.event_id_string, tp.nama_kegiatan
+       FROM bank_soal b LEFT JOIN training_proposals tp ON tp.proposal_id_string = b.event_id_string
+      WHERE b.paket_id_string IS NULL AND b.tipe IN ('pretest','postest')
+      GROUP BY b.tipe, b.event_id_string, tp.nama_kegiatan`);
+  for (const g of groups as any[]) {
+    const label = g.tipe === 'pretest' ? 'Pretest' : 'Postest';
+    const nama = (g.event_id_string ? `${label} ${String(g.nama_kegiatan ?? 'Event').slice(0, 90)}` : `${label} Umum`) + ' (data lama)';
+    const id = `paket_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    await pool.query('INSERT INTO bank_soal_paket (paket_id_string, tipe, kategori, nama) VALUES (?,?,?,?)', [id, g.tipe, 'isyarat', nama]);
+    if (g.event_id_string) await pool.query('UPDATE bank_soal SET paket_id_string=? WHERE paket_id_string IS NULL AND tipe=? AND event_id_string=?', [id, g.tipe, g.event_id_string]);
+    else await pool.query("UPDATE bank_soal SET paket_id_string=? WHERE paket_id_string IS NULL AND tipe=? AND (event_id_string IS NULL OR event_id_string='')", [id, g.tipe]);
+  }
+}
+
 async function ensureRevisionSchema() {
   const pool = await getPool();
+  // Nama paket pretest/postest yang ditetapkan Super Admin saat menyetujui event.
+  await ensureColumn(pool, 'training_proposals', 'nama_pretest', 'varchar(150) NULL');
+  await ensureColumn(pool, 'training_proposals', 'nama_postest', 'varchar(150) NULL');
+  // Daftar nama narasumber kegiatan (array JSON berisi string), diisi Super Admin di Kelola Kegiatan.
+  await ensureColumn(pool, 'training_proposals', 'narasumber', 'text NULL');
   await ensureColumn(pool, 'participants', 'jenis_kelamin', 'varchar(20) NULL');
   await ensureColumn(pool, 'participants', 'alamat', 'text NULL');
   await ensureColumn(pool, 'participants', 'nilai_pretest', 'decimal(5,2) NULL');
@@ -3064,6 +3175,43 @@ async function ensureRevisionSchema() {
     created_at timestamp NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id), UNIQUE KEY soal_id_string (soal_id_string)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  // Evaluasi per kegiatan: pertanyaan survei skala Likert 1-5 (kegiatan & narasumber) + saran/kritik.
+  await pool.query(`CREATE TABLE IF NOT EXISTS evaluasi_pertanyaan (
+    id bigint unsigned NOT NULL AUTO_INCREMENT,
+    pertanyaan_id_string varchar(50) NOT NULL,
+    jenis enum('kegiatan','narasumber') NOT NULL,
+    teks varchar(500) NOT NULL,
+    urutan int NOT NULL DEFAULT 0,
+    is_aktif tinyint(1) NOT NULL DEFAULT 1,
+    created_at timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id), UNIQUE KEY pertanyaan_id_string (pertanyaan_id_string), KEY idx_eval_q_jenis (jenis, urutan)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS evaluasi_respon (
+    id bigint unsigned NOT NULL AUTO_INCREMENT,
+    respon_id_string varchar(50) NOT NULL,
+    event_id_string varchar(50) NOT NULL,
+    jenis enum('kegiatan','narasumber') NOT NULL,
+    email varchar(255) NOT NULL,
+    jawaban json NOT NULL,
+    saran text NULL,
+    created_at timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id), UNIQUE KEY respon_id_string (respon_id_string),
+    UNIQUE KEY uq_eval_event_jenis_email (event_id_string, jenis, email)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  try { await seedEvaluasiPertanyaan(pool); } catch (e) { console.error('[Seed pertanyaan evaluasi]', e); }
+  // Paket soal: Jenis Tes (pretest/postest) -> Kategori (isyarat/braille) -> Paket bernama (diisi Super Admin) -> Soal.
+  await pool.query(`CREATE TABLE IF NOT EXISTS bank_soal_paket (
+    id bigint unsigned NOT NULL AUTO_INCREMENT,
+    paket_id_string varchar(50) NOT NULL,
+    tipe enum('pretest','postest') NOT NULL,
+    kategori enum('isyarat','braille') NOT NULL,
+    nama varchar(150) NOT NULL,
+    created_at timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id), UNIQUE KEY paket_id_string (paket_id_string),
+    KEY idx_paket_tipe_kategori (tipe, kategori)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  await ensureColumn(pool, 'bank_soal', 'paket_id_string', 'varchar(50) NULL');
+  try { await migrateLegacySoalToPaket(pool); } catch (e) { console.error('[Migrasi soal lama ke paket]', e); }
   await pool.query(`CREATE TABLE IF NOT EXISTS kosakata_isyarat (
     id bigint unsigned NOT NULL AUTO_INCREMENT,
     kata_id_string varchar(50) NOT NULL,
@@ -3076,6 +3224,19 @@ async function ensureRevisionSchema() {
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
   // Gambar kosakata: boleh berupa tautan (https://...) atau gambar kecil yang diunggah (data URL).
   await ensureColumn(pool, 'kosakata_isyarat', 'gambar_url', 'mediumtext NULL');
+  // Urutan tampil (diatur Super Admin). Data lama diberi urutan awal sesuai abjad agar tampilan tidak berubah.
+  await ensureColumn(pool, 'kosakata_isyarat', 'urutan', 'int NOT NULL DEFAULT 0');
+  try {
+    await pool.query(
+      `UPDATE kosakata_isyarat k
+         JOIN (SELECT id, ROW_NUMBER() OVER (ORDER BY kata ASC) AS rn FROM kosakata_isyarat) t ON k.id = t.id
+          SET k.urutan = t.rn
+        WHERE k.urutan = 0`
+    );
+  } catch {
+    // Fallback untuk MySQL/MariaDB lama tanpa window function: pakai urutan pembuatan.
+    await pool.query('UPDATE kosakata_isyarat SET urutan = id WHERE urutan = 0');
+  }
 }
 
 async function requireStaff(req: any, res: any) {
@@ -3295,6 +3456,177 @@ app.delete('/api/admin/articles/:id', async (req, res) => {
   }
 });
 
+
+// ======================== KONTAK & BANTUAN (Helpdesk) ========================
+// Pesan dari formulir "Hubungi Kami" di landing page disimpan ke tabel contact_messages
+// dan dikelola Super Admin lewat menu "Kontak & Bantuan".
+const CONTACT_STATUSES = ['baru', 'diproses', 'selesai'] as const;
+const CONTACT_ROLES = ['peserta', 'pendamping', 'mitra', 'umum'] as const;
+
+async function ensureContactTables() {
+  const pool = await getPool();
+  await pool.query(`CREATE TABLE IF NOT EXISTS contact_messages (
+    id VARCHAR(36) NOT NULL,
+    ticket_id VARCHAR(20) NOT NULL,
+    name VARCHAR(120) NOT NULL,
+    email VARCHAR(160) NOT NULL,
+    phone VARCHAR(40) DEFAULT NULL,
+    sender_role ENUM('peserta','pendamping','mitra','umum') NOT NULL DEFAULT 'umum',
+    disability_type VARCHAR(120) DEFAULT NULL,
+    topic VARCHAR(200) NOT NULL,
+    message TEXT NOT NULL,
+    needs_accessible_format TINYINT(1) NOT NULL DEFAULT 0,
+    status ENUM('baru','diproses','selesai') NOT NULL DEFAULT 'baru',
+    admin_note TEXT DEFAULT NULL,
+    handled_by VARCHAR(100) DEFAULT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_contact_ticket (ticket_id),
+    KEY idx_contact_status_created (status, created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+}
+
+function mapDbContactMessage(row: any) {
+  return {
+    id: String(row.id),
+    ticketId: row.ticket_id ?? '',
+    name: row.name ?? '',
+    email: row.email ?? '',
+    phone: row.phone ?? '',
+    senderRole: row.sender_role ?? 'umum',
+    disabilityType: row.disability_type ?? '',
+    topic: row.topic ?? '',
+    message: row.message ?? '',
+    needsAccessibleFormat: Boolean(Number(row.needs_accessible_format)),
+    status: row.status ?? 'baru',
+    adminNote: row.admin_note ?? '',
+    handledBy: row.handled_by ?? '',
+    createdAt: row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString(),
+    updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : new Date().toISOString(),
+  };
+}
+
+// Pembatas sederhana (per IP) agar formulir publik tidak dibanjiri spam: maks 5 pesan / 10 menit.
+const contactRateMap = new Map<string, number[]>();
+function isContactRateLimited(ip: string): boolean {
+  const now = Date.now();
+  const windowMs = 10 * 60 * 1000;
+  const recent = (contactRateMap.get(ip) || []).filter((t) => now - t < windowMs);
+  if (recent.length >= 5) { contactRateMap.set(ip, recent); return true; }
+  recent.push(now);
+  contactRateMap.set(ip, recent);
+  return false;
+}
+
+// Publik: pengunjung mengirim pesan dari landing page.
+app.post('/api/public/contact', async (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const name = String(body.name ?? '').trim().slice(0, 120);
+    const email = String(body.email ?? '').trim().slice(0, 160);
+    const phone = String(body.phone ?? '').trim().slice(0, 40);
+    const topic = String(body.topic ?? '').trim().slice(0, 200);
+    const message = String(body.message ?? '').trim().slice(0, 5000);
+    const disabilityType = String(body.disabilityType ?? '').trim().slice(0, 120);
+    const senderRole = (CONTACT_ROLES as readonly string[]).includes(body.senderRole) ? body.senderRole : 'umum';
+    const needsAccessibleFormat = body.needsAccessibleFormat ? 1 : 0;
+
+    if (!name || !email || !topic || !message) {
+      return res.status(400).json({ error: 'Nama, email, subjek, dan pesan wajib diisi.' });
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ error: 'Format email tidak valid.' });
+    }
+    if (isContactRateLimited(String(req.ip || 'unknown'))) {
+      return res.status(429).json({ error: 'Terlalu banyak pesan dalam waktu singkat. Silakan coba lagi beberapa menit lagi.' });
+    }
+
+    await ensureContactTables();
+    const pool = await getPool();
+    const id = crypto.randomUUID();
+    let ticketId = '';
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const candidate = 'CS-' + crypto.randomInt(100000, 1000000);
+      const [exists] = await pool.query('SELECT id FROM contact_messages WHERE ticket_id = ? LIMIT 1', [candidate]);
+      if (!(exists as any[]).length) { ticketId = candidate; break; }
+    }
+    if (!ticketId) return res.status(500).json({ error: 'Gagal membuat nomor tiket. Silakan coba lagi.' });
+
+    await pool.query(
+      `INSERT INTO contact_messages
+         (id, ticket_id, name, email, phone, sender_role, disability_type, topic, message, needs_accessible_format)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, ticketId, name, email, phone || null, senderRole, disabilityType || null, topic, message, needsAccessibleFormat]
+    );
+    return res.status(201).json({ success: true, ticketId });
+  } catch (error) {
+    console.error('[Public Contact POST]', error);
+    return res.status(500).json({ error: 'Gagal mengirim pesan. Silakan coba lagi atau hubungi WhatsApp Hotline.' });
+  }
+});
+
+// Admin: daftar pesan masuk + ringkasan jumlah per status.
+app.get('/api/admin/contact-messages', async (req, res) => {
+  try {
+    const user = await requireSuperadminOnly(req, res); if (!user) return;
+    await ensureContactTables();
+    const pool = await getPool();
+    const [rows] = await pool.query('SELECT * FROM contact_messages ORDER BY created_at DESC LIMIT 1000');
+    const [counts] = await pool.query('SELECT status, COUNT(*) AS total FROM contact_messages GROUP BY status');
+    const summary: Record<string, number> = { baru: 0, diproses: 0, selesai: 0 };
+    (counts as any[]).forEach((c) => { summary[c.status] = Number(c.total); });
+    return res.json({ messages: (rows as any[]).map(mapDbContactMessage), summary });
+  } catch (error) {
+    console.error('[Admin Contact GET]', error);
+    return res.status(500).json({ error: 'Gagal mengambil pesan kontak dari database.' });
+  }
+});
+
+// Admin: ubah status dan/atau catatan penanganan.
+app.patch('/api/admin/contact-messages/:id', async (req, res) => {
+  try {
+    const user = await requireSuperadminOnly(req, res); if (!user) return;
+    await ensureContactTables();
+    const pool = await getPool();
+    const sets: string[] = [];
+    const params: any[] = [];
+    if (req.body?.status !== undefined) {
+      if (!(CONTACT_STATUSES as readonly string[]).includes(req.body.status)) {
+        return res.status(400).json({ error: 'Status tidak valid.' });
+      }
+      sets.push('status = ?'); params.push(req.body.status);
+    }
+    if (req.body?.adminNote !== undefined) {
+      sets.push('admin_note = ?'); params.push(String(req.body.adminNote).slice(0, 5000) || null);
+    }
+    if (!sets.length) return res.status(400).json({ error: 'Tidak ada perubahan yang dikirim.' });
+    sets.push('handled_by = ?'); params.push(user.name);
+    params.push(req.params.id);
+    const [result] = await pool.query(`UPDATE contact_messages SET ${sets.join(', ')} WHERE id = ?`, params);
+    if (!(result as any).affectedRows) return res.status(404).json({ error: 'Pesan tidak ditemukan.' });
+    const [rows] = await pool.query('SELECT * FROM contact_messages WHERE id = ? LIMIT 1', [req.params.id]);
+    return res.json({ message: mapDbContactMessage((rows as any[])[0]) });
+  } catch (error) {
+    console.error('[Admin Contact PATCH]', error);
+    return res.status(500).json({ error: 'Gagal memperbarui pesan kontak.' });
+  }
+});
+
+app.delete('/api/admin/contact-messages/:id', async (req, res) => {
+  try {
+    const user = await requireSuperadminOnly(req, res); if (!user) return;
+    await ensureContactTables();
+    const pool = await getPool();
+    const [result] = await pool.query('DELETE FROM contact_messages WHERE id = ?', [req.params.id]);
+    if (!(result as any).affectedRows) return res.status(404).json({ error: 'Pesan tidak ditemukan.' });
+    return res.json({ success: true });
+  } catch (error) {
+    console.error('[Admin Contact DELETE]', error);
+    return res.status(500).json({ error: 'Gagal menghapus pesan kontak.' });
+  }
+});
+
 // ---- Font artikel: impor file TTF / OTF / WOFF / WOFF2 ----
 const ARTICLE_FONT_MAX_BYTES = 5 * 1024 * 1024;
 const ARTICLE_FONT_EXTENSIONS = ['ttf', 'otf', 'woff', 'woff2'];
@@ -3470,16 +3802,94 @@ app.put('/api/admin/article-settings', async (req, res) => {
 
 
 // ---- Bank Soal ----
+// Struktur: Jenis Tes (pretest/postest) -> Kategori (isyarat/braille) -> Paket (nama diisi Super Admin) -> Soal 1, 2, 3 dst.
+const PAKET_TIPE = ['pretest', 'postest'];
+const PAKET_KATEGORI = ['isyarat', 'braille'];
+function parsePaketNama(v: unknown): string | null {
+  const nama = String(v ?? '').replace(/\s+/g, ' ').trim();
+  return nama.length >= 1 && nama.length <= 150 ? nama : null;
+}
+
 app.get('/api/bank-soal', async (req, res) => {
   try {
     const user = await requireSuperadminOnly(req, res); if (!user) return;
     const pool = await getPool();
-    const [rows] = await pool.query('SELECT * FROM bank_soal ORDER BY id DESC');
-    return res.json({ soal: (rows as any[]).map(r => ({
-      id: r.soal_id_string, eventId: r.event_id_string ?? '', tipe: r.tipe, pertanyaan: r.pertanyaan,
-      pilihan: jsonParse<string[]>(r.pilihan, []), jawabanBenar: r.jawaban_benar ?? '',
+    const [paketRows] = await pool.query('SELECT * FROM bank_soal_paket ORDER BY id ASC');
+    const [soalRows] = await pool.query('SELECT * FROM bank_soal WHERE paket_id_string IS NOT NULL ORDER BY id ASC');
+    const byPaket = new Map<string, any[]>();
+    for (const r of soalRows as any[]) {
+      const list = byPaket.get(r.paket_id_string) ?? [];
+      list.push({ id: r.soal_id_string, pertanyaan: r.pertanyaan, pilihan: jsonParse<string[]>(r.pilihan, []), jawabanBenar: r.jawaban_benar ?? '' });
+      byPaket.set(r.paket_id_string, list);
+    }
+    return res.json({ paket: (paketRows as any[]).map(p => ({
+      id: p.paket_id_string, tipe: p.tipe, kategori: p.kategori, nama: p.nama, soal: byPaket.get(p.paket_id_string) ?? [],
     })) });
   } catch (e) { console.error('[BankSoal GET]', e); return res.status(500).json({ error: 'Gagal mengambil bank soal.' }); }
+});
+
+app.post('/api/bank-soal/paket', async (req, res) => {
+  try {
+    const user = await requireSuperadminOnly(req, res); if (!user) return;
+    const b = req.body ?? {};
+    if (!PAKET_TIPE.includes(b.tipe)) return res.status(400).json({ error: 'Jenis tes harus Pretest atau Postest.' });
+    if (!PAKET_KATEGORI.includes(b.kategori)) return res.status(400).json({ error: 'Kategori harus Isyarat atau Braille.' });
+    const nama = parsePaketNama(b.nama);
+    if (!nama) return res.status(400).json({ error: 'Nama paket wajib diisi (maksimal 150 karakter).' });
+    const pool = await getPool();
+    const [dup] = await pool.query('SELECT 1 FROM bank_soal_paket WHERE tipe=? AND kategori=? AND LOWER(nama)=LOWER(?) LIMIT 1', [b.tipe, b.kategori, nama]);
+    if ((dup as any[]).length) return res.status(409).json({ error: 'Nama paket sudah dipakai pada jenis tes dan kategori ini.' });
+    const id = `paket_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    await pool.query('INSERT INTO bank_soal_paket (paket_id_string, tipe, kategori, nama) VALUES (?,?,?,?)', [id, b.tipe, b.kategori, nama]);
+    return res.status(201).json({ success: true, id });
+  } catch (e) { console.error('[BankSoal Paket POST]', e); return res.status(500).json({ error: 'Gagal membuat paket.' }); }
+});
+
+// Ubah nama dan/atau kategori paket. Jenis tes (pretest/postest) tidak bisa diubah.
+app.put('/api/bank-soal/paket/:id', async (req, res) => {
+  try {
+    const user = await requireSuperadminOnly(req, res); if (!user) return;
+    const b = req.body ?? {};
+    const nama = parsePaketNama(b.nama);
+    if (!nama) return res.status(400).json({ error: 'Nama paket wajib diisi (maksimal 150 karakter).' });
+    if (!PAKET_KATEGORI.includes(b.kategori)) return res.status(400).json({ error: 'Kategori harus Isyarat atau Braille.' });
+    const pool = await getPool();
+    const id = String(req.params.id);
+    const [cur] = await pool.query('SELECT tipe FROM bank_soal_paket WHERE paket_id_string=? LIMIT 1', [id]);
+    if (!(cur as any[]).length) return res.status(404).json({ error: 'Paket tidak ditemukan.' });
+    const [dup] = await pool.query('SELECT 1 FROM bank_soal_paket WHERE tipe=? AND kategori=? AND LOWER(nama)=LOWER(?) AND paket_id_string<>? LIMIT 1', [(cur as any[])[0].tipe, b.kategori, nama, id]);
+    if ((dup as any[]).length) return res.status(409).json({ error: 'Nama paket sudah dipakai pada jenis tes dan kategori ini.' });
+    const [oldRow] = await pool.query('SELECT nama FROM bank_soal_paket WHERE paket_id_string=? LIMIT 1', [id]);
+    const oldNama = String((oldRow as any[])[0]?.nama ?? '');
+    await pool.query('UPDATE bank_soal_paket SET nama=?, kategori=? WHERE paket_id_string=?', [nama, b.kategori, id]);
+    // Event menyimpan NAMA paket. Bila nama berubah dan tidak ada paket lain (kategori lain) yang masih memakai nama lama, ikut diperbarui.
+    if (oldNama && oldNama.toLowerCase() !== nama.toLowerCase()) {
+      const tipe = (cur as any[])[0].tipe as 'pretest' | 'postest';
+      const [still] = await pool.query('SELECT 1 FROM bank_soal_paket WHERE tipe=? AND LOWER(nama)=LOWER(?) LIMIT 1', [tipe, oldNama]);
+      if (!(still as any[]).length) await pool.query(`UPDATE training_proposals SET ${tipe === 'pretest' ? 'nama_pretest' : 'nama_postest'}=? WHERE LOWER(${tipe === 'pretest' ? 'nama_pretest' : 'nama_postest'})=LOWER(?)`, [nama, oldNama]);
+    }
+    return res.json({ success: true });
+  } catch (e) { console.error('[BankSoal Paket PUT]', e); return res.status(500).json({ error: 'Gagal mengubah paket.' }); }
+});
+
+// Hapus paket beserta seluruh soal di dalamnya (satu transaksi).
+app.delete('/api/bank-soal/paket/:id', async (req, res) => {
+  let conn: any = null;
+  try {
+    const user = await requireSuperadminOnly(req, res); if (!user) return;
+    const pool = await getPool();
+    const id = String(req.params.id);
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
+    await conn.query('DELETE FROM bank_soal WHERE paket_id_string=?', [id]);
+    const [r] = await conn.query('DELETE FROM bank_soal_paket WHERE paket_id_string=?', [id]);
+    await conn.commit();
+    if (!(r as any).affectedRows) return res.status(404).json({ error: 'Paket tidak ditemukan.' });
+    return res.json({ success: true });
+  } catch (e) {
+    if (conn) { try { await conn.rollback(); } catch { /* abaikan */ } }
+    console.error('[BankSoal Paket DELETE]', e); return res.status(500).json({ error: 'Gagal menghapus paket.' });
+  } finally { if (conn) conn.release(); }
 });
 
 // Pertanyaan & pilihan jawaban ditulis lewat editor teks (HTML). Server hanya meloloskan tag format teks dan
@@ -3585,8 +3995,8 @@ function parseSoalItem(raw: any): string | { pertanyaan: string; pilihan: string
   return { pertanyaan, pilihan, jawabanBenar };
 }
 
-// Tambah soal. Body: { eventId, tipe, items: [{ pertanyaan, pilihan, jawabanBenar }, ...] } untuk satu kelompok soal
-// (event dan jenis sama), atau satu soal langsung di body. Semua soal disimpan dalam satu transaksi: semua atau tidak sama sekali.
+// Tambah soal ke dalam satu paket. Body: { paketId, items: [{ pertanyaan, pilihan, jawabanBenar }, ...] }
+// atau satu soal langsung di body. Jenis tes mengikuti paket. Semua soal disimpan dalam satu transaksi: semua atau tidak sama sekali.
 app.post('/api/bank-soal', async (req, res) => {
   let conn: any = null;
   try {
@@ -3604,13 +4014,12 @@ app.post('/api/bank-soal', async (req, res) => {
       clean.push(parsed);
     }
 
-    const tipe = ['pretest', 'postest', 'latihan'].includes(b.tipe) ? b.tipe : 'latihan';
-    const eventId = b.eventId ? String(b.eventId) : null;
+    const paketId = String(b.paketId ?? '');
+    if (!paketId) return res.status(400).json({ error: 'Pilih paket soal terlebih dahulu.' });
     const pool = await getPool();
-    if (eventId) {
-      const [ev] = await pool.query('SELECT 1 FROM training_proposals WHERE proposal_id_string = ? LIMIT 1', [eventId]);
-      if (!Array.isArray(ev) || ev.length === 0) return res.status(400).json({ error: 'Event yang dipilih tidak ditemukan.' });
-    }
+    const [pk] = await pool.query('SELECT tipe FROM bank_soal_paket WHERE paket_id_string=? LIMIT 1', [paketId]);
+    if (!(pk as any[]).length) return res.status(400).json({ error: 'Paket soal tidak ditemukan.' });
+    const tipe = (pk as any[])[0].tipe as string;
 
     conn = await pool.getConnection();
     await conn.beginTransaction();
@@ -3619,8 +4028,8 @@ app.post('/api/bank-soal', async (req, res) => {
     for (let i = 0; i < clean.length; i++) {
       const it = clean[i];
       const id = `soal_${stamp}_${i}_${Math.random().toString(36).slice(2, 6)}`;
-      await conn.query('INSERT INTO bank_soal (soal_id_string, mitra_id_string, event_id_string, tipe, pertanyaan, pilihan, jawaban_benar) VALUES (?,?,?,?,?,?,?)',
-        [id, String(user.id), eventId, tipe, it.pertanyaan, JSON.stringify(it.pilihan), it.jawabanBenar]);
+      await conn.query('INSERT INTO bank_soal (soal_id_string, mitra_id_string, event_id_string, paket_id_string, tipe, pertanyaan, pilihan, jawaban_benar) VALUES (?,?,?,?,?,?,?,?)',
+        [id, String(user.id), null, paketId, tipe, it.pertanyaan, JSON.stringify(it.pilihan), it.jawabanBenar]);
       ids.push(id);
     }
     await conn.commit();
@@ -3666,31 +4075,46 @@ const cleanTestEmail = (v: unknown): string => {
 // Event yang diikuti email ini (tanpa duplikat, tanpa yang batal / event ditolak).
 async function getTestRegistrations(pool: any, email: string, tipe: 'pretest' | 'postest') {
   const [rows] = await pool.query(
-    `SELECT p.event_id_string, p.nilai_pretest, p.nilai_postest, tp.nama_kegiatan
+    `SELECT p.event_id_string, p.nilai_pretest, p.nilai_postest, tp.nama_kegiatan, tp.nama_pretest, tp.nama_postest
        FROM participants p
        JOIN training_proposals tp ON tp.proposal_id_string = p.event_id_string
       WHERE LOWER(TRIM(p.email)) = ? AND p.status_kehadiran <> 'batal' AND tp.status <> 'ditolak'
       ORDER BY p.id DESC`, [email]);
   const col = tipe === 'pretest' ? 'nilai_pretest' : 'nilai_postest';
-  const byEvent = new Map<string, { eventId: string; namaKegiatan: string; sudahMengerjakan: boolean }>();
+  const byEvent = new Map<string, { eventId: string; namaKegiatan: string; sudahMengerjakan: boolean; namaPaket: string | null }>();
   for (const r of rows as any[]) {
     const id = String(r.event_id_string);
     const done = r[col] != null;
     const cur = byEvent.get(id);
-    if (!cur) byEvent.set(id, { eventId: id, namaKegiatan: String(r.nama_kegiatan ?? ''), sudahMengerjakan: done });
+    if (!cur) byEvent.set(id, { eventId: id, namaKegiatan: String(r.nama_kegiatan ?? ''), sudahMengerjakan: done, namaPaket: (tipe === 'pretest' ? r.nama_pretest : r.nama_postest) || null });
     else if (done) cur.sudahMengerjakan = true;
   }
   return Array.from(byEvent.values());
 }
 
-// Soal khusus event dipakai bila ada; jika tidak ada, dipakai soal umum (tanpa event). Soal tanpa kunci jawaban dilewati.
-async function getTestQuestions(pool: any, eventId: string, tipe: 'pretest' | 'postest') {
-  const cols = 'soal_id_string, pertanyaan, pilihan, jawaban_benar';
-  const keyOk = "jawaban_benar IS NOT NULL AND jawaban_benar <> ''";
-  const [specific] = await pool.query(`SELECT ${cols} FROM bank_soal WHERE tipe=? AND event_id_string=? AND ${keyOk} ORDER BY id ASC`, [tipe, eventId]);
-  if ((specific as any[]).length) return specific as any[];
-  const [general] = await pool.query(`SELECT ${cols} FROM bank_soal WHERE tipe=? AND (event_id_string IS NULL OR event_id_string='') AND ${keyOk} ORDER BY id ASC`, [tipe]);
-  return general as any[];
+// Soal diambil dari satu paket (harus sesuai jenis tes). Soal tanpa kunci jawaban dilewati.
+async function getTestQuestions(pool: any, paketId: string, tipe: 'pretest' | 'postest') {
+  const [rows] = await pool.query(
+    `SELECT b.soal_id_string, b.pertanyaan, b.pilihan, b.jawaban_benar
+       FROM bank_soal b JOIN bank_soal_paket p ON p.paket_id_string = b.paket_id_string
+      WHERE p.paket_id_string = ? AND p.tipe = ? AND b.jawaban_benar IS NOT NULL AND b.jawaban_benar <> ''
+      ORDER BY b.id ASC`, [paketId, tipe]);
+  return rows as any[];
+}
+// Paket yang bisa dikerjakan peserta: minimal punya satu soal ber-kunci jawaban.
+// Paket yang boleh dikerjakan peserta event ini = paket ber-nama sama dengan yang ditetapkan Super Admin
+// (bisa ada versi Isyarat dan Braille). Event lama yang belum punya penetapan (namaPaket kosong) memakai semua paket jenis tes tsb.
+async function getTestPackagesForEvent(pool: any, tipe: 'pretest' | 'postest', namaPaket: string | null) {
+  const all = await getTestPackages(pool, tipe);
+  if (!namaPaket) return all;
+  return all.filter(p => p.nama.trim().toLowerCase() === namaPaket.trim().toLowerCase());
+}
+async function getTestPackages(pool: any, tipe: 'pretest' | 'postest') {
+  const [rows] = await pool.query(
+    `SELECT p.paket_id_string, p.nama, p.kategori, COUNT(b.id) AS jumlah_soal
+       FROM bank_soal_paket p JOIN bank_soal b ON b.paket_id_string = p.paket_id_string AND b.jawaban_benar IS NOT NULL AND b.jawaban_benar <> ''
+      WHERE p.tipe = ? GROUP BY p.id, p.paket_id_string, p.nama, p.kategori ORDER BY p.kategori ASC, p.id ASC`, [tipe]);
+  return (rows as any[]).map(r => ({ id: r.paket_id_string, nama: r.nama, kategori: r.kategori, jumlahSoal: Number(r.jumlah_soal) }));
 }
 const publicSoal = (r: any) => ({ id: r.soal_id_string, pertanyaan: r.pertanyaan, pilihan: jsonParse<string[]>(r.pilihan, []) });
 
@@ -3704,8 +4128,11 @@ app.post('/api/test/lookup', async (req, res) => {
     if (!email) return res.status(400).json({ error: 'Masukkan alamat email yang valid.' });
     const pool = await getPool();
     const events = await getTestRegistrations(pool, email, tipe);
-    const withCount = await Promise.all(events.map(async ev => ({ ...ev, jumlahSoal: (await getTestQuestions(pool, ev.eventId, tipe)).length })));
-    return res.json({ events: withCount });
+    const withPaket = await Promise.all(events.map(async ev => ({
+      eventId: ev.eventId, namaKegiatan: ev.namaKegiatan, sudahMengerjakan: ev.sudahMengerjakan,
+      namaPaket: ev.namaPaket, paket: await getTestPackagesForEvent(pool, tipe, ev.namaPaket),
+    })));
+    return res.json({ events: withPaket });
   } catch (e) { console.error('[Test lookup]', e); return res.status(500).json({ error: 'Gagal memeriksa email. Coba lagi.' }); }
 });
 
@@ -3716,13 +4143,15 @@ app.post('/api/test/start', async (req, res) => {
     const tipe = parseTestTipe(req.body?.tipe);
     const email = cleanTestEmail(req.body?.email);
     const eventId = String(req.body?.eventId ?? '');
-    if (!tipe || !email || !eventId) return res.status(400).json({ error: 'Data tidak lengkap.' });
+    const paketId = String(req.body?.paketId ?? '');
+    if (!tipe || !email || !eventId || !paketId) return res.status(400).json({ error: 'Data tidak lengkap.' });
     const pool = await getPool();
     const ev = (await getTestRegistrations(pool, email, tipe)).find(x => x.eventId === eventId);
     if (!ev) return res.status(403).json({ error: 'Email ini tidak terdaftar pada event tersebut.' });
     if (ev.sudahMengerjakan) return res.status(409).json({ error: `Anda sudah mengerjakan ${tipe === 'pretest' ? 'pretest' : 'postest'} untuk event ini.` });
-    const soal = await getTestQuestions(pool, eventId, tipe);
-    if (!soal.length) return res.status(404).json({ error: `Soal ${tipe === 'pretest' ? 'pretest' : 'postest'} untuk event ini belum tersedia.` });
+    if (!(await getTestPackagesForEvent(pool, tipe, ev.namaPaket)).some(p => p.id === paketId)) return res.status(403).json({ error: 'Paket ini tidak tersedia untuk event Anda.' });
+    const soal = await getTestQuestions(pool, paketId, tipe);
+    if (!soal.length) return res.status(404).json({ error: `Soal untuk paket ini belum tersedia.` });
     return res.json({ namaKegiatan: ev.namaKegiatan, soal: soal.map(publicSoal) });
   } catch (e) { console.error('[Test start]', e); return res.status(500).json({ error: 'Gagal memuat soal. Coba lagi.' }); }
 });
@@ -3734,13 +4163,15 @@ app.post('/api/test/submit', async (req, res) => {
     const tipe = parseTestTipe(req.body?.tipe);
     const email = cleanTestEmail(req.body?.email);
     const eventId = String(req.body?.eventId ?? '');
+    const paketId = String(req.body?.paketId ?? '');
     const jawaban = req.body?.jawaban && typeof req.body.jawaban === 'object' ? req.body.jawaban as Record<string, unknown> : {};
-    if (!tipe || !email || !eventId) return res.status(400).json({ error: 'Data tidak lengkap.' });
+    if (!tipe || !email || !eventId || !paketId) return res.status(400).json({ error: 'Data tidak lengkap.' });
     const pool = await getPool();
     const ev = (await getTestRegistrations(pool, email, tipe)).find(x => x.eventId === eventId);
     if (!ev) return res.status(403).json({ error: 'Email ini tidak terdaftar pada event tersebut.' });
     if (ev.sudahMengerjakan) return res.status(409).json({ error: 'Test ini sudah pernah dikerjakan.' });
-    const soal = await getTestQuestions(pool, eventId, tipe);
+    if (!(await getTestPackagesForEvent(pool, tipe, ev.namaPaket)).some(p => p.id === paketId)) return res.status(403).json({ error: 'Paket ini tidak tersedia untuk event Anda.' });
+    const soal = await getTestQuestions(pool, paketId, tipe);
     if (!soal.length) return res.status(404).json({ error: 'Soal belum tersedia.' });
     const benar = soal.filter(r => String(jawaban[r.soal_id_string] ?? '').trim().toUpperCase() === String(r.jawaban_benar).trim().toUpperCase()).length;
     const nilai = Math.round((benar / soal.length) * 10000) / 100;
@@ -3751,11 +4182,207 @@ app.post('/api/test/submit', async (req, res) => {
   } catch (e) { console.error('[Test submit]', e); return res.status(500).json({ error: 'Gagal mengirim jawaban. Coba lagi.' }); }
 });
 
+// ---- Evaluasi kegiatan & narasumber ----
+// Peserta (divalidasi lewat email yang terdaftar di event) mengisi survei skala Likert 1-5 + saran/kritik, satu kali per event per jenis.
+// Responden bersifat anonim di sisi hasil: email tidak pernah dikirim ke dashboard.
+type EvalJenis = 'kegiatan' | 'narasumber';
+const parseEvalJenis = (v: unknown): EvalJenis | null => (v === 'kegiatan' || v === 'narasumber' ? v : null);
+
+async function getEvalQuestions(pool: any, jenis: EvalJenis, onlyActive = true) {
+  const [rows] = await pool.query(
+    `SELECT pertanyaan_id_string, jenis, teks, urutan, is_aktif FROM evaluasi_pertanyaan WHERE jenis=? ${onlyActive ? 'AND is_aktif=1' : ''} ORDER BY urutan ASC, id ASC`, [jenis]);
+  return rows as any[];
+}
+
+async function getEvalRegistrations(pool: any, email: string, jenis: EvalJenis) {
+  const [rows] = await pool.query(
+    `SELECT p.event_id_string, tp.nama_kegiatan
+       FROM participants p JOIN training_proposals tp ON tp.proposal_id_string = p.event_id_string
+      WHERE LOWER(TRIM(p.email)) = ? AND p.status_kehadiran <> 'batal' AND tp.status <> 'ditolak'
+      ORDER BY p.id DESC`, [email]);
+  const [done] = await pool.query('SELECT event_id_string FROM evaluasi_respon WHERE jenis=? AND email=?', [jenis, email]);
+  const doneSet = new Set((done as any[]).map(r => String(r.event_id_string)));
+  const byEvent = new Map<string, { eventId: string; namaKegiatan: string; sudahMengisi: boolean }>();
+  for (const r of rows as any[]) {
+    const id = String(r.event_id_string);
+    if (!byEvent.has(id)) byEvent.set(id, { eventId: id, namaKegiatan: String(r.nama_kegiatan ?? ''), sudahMengisi: doneSet.has(id) });
+  }
+  return Array.from(byEvent.values());
+}
+
+app.post('/api/evaluasi/lookup', async (req, res) => {
+  try {
+    if (testRateLimited(req, res)) return;
+    const jenis = parseEvalJenis(req.body?.jenis);
+    const email = cleanTestEmail(req.body?.email);
+    if (!jenis) return res.status(400).json({ error: 'Jenis evaluasi tidak valid.' });
+    if (!email) return res.status(400).json({ error: 'Masukkan alamat email yang valid.' });
+    const pool = await getPool();
+    const events = await getEvalRegistrations(pool, email, jenis);
+    const pertanyaan = (await getEvalQuestions(pool, jenis)).map(q => ({ id: q.pertanyaan_id_string, teks: q.teks }));
+    return res.json({ events, pertanyaan });
+  } catch (e) { console.error('[Evaluasi lookup]', e); return res.status(500).json({ error: 'Gagal memeriksa email. Coba lagi.' }); }
+});
+
+app.post('/api/evaluasi/submit', async (req, res) => {
+  try {
+    if (testRateLimited(req, res)) return;
+    const jenis = parseEvalJenis(req.body?.jenis);
+    const email = cleanTestEmail(req.body?.email);
+    const eventId = String(req.body?.eventId ?? '');
+    const jawaban = req.body?.jawaban && typeof req.body.jawaban === 'object' ? req.body.jawaban as Record<string, unknown> : {};
+    const saran = String(req.body?.saran ?? '').trim();
+    if (!jenis || !email || !eventId) return res.status(400).json({ error: 'Data tidak lengkap.' });
+    if (saran.length > 2000) return res.status(400).json({ error: 'Saran dan kritik maksimal 2000 karakter.' });
+    const pool = await getPool();
+    const ev = (await getEvalRegistrations(pool, email, jenis)).find(x => x.eventId === eventId);
+    if (!ev) return res.status(403).json({ error: 'Email ini tidak terdaftar pada event tersebut.' });
+    if (ev.sudahMengisi) return res.status(409).json({ error: 'Anda sudah mengisi evaluasi ini untuk event tersebut.' });
+    const questions = await getEvalQuestions(pool, jenis);
+    if (!questions.length) return res.status(404).json({ error: 'Pertanyaan evaluasi belum tersedia.' });
+    const stored: { id: string; teks: string; nilai: number }[] = [];
+    for (let i = 0; i < questions.length; i++) {
+      const q = questions[i];
+      const nilai = Number(jawaban[q.pertanyaan_id_string]);
+      if (!Number.isInteger(nilai) || nilai < 1 || nilai > 5) return res.status(400).json({ error: `Pertanyaan ${i + 1} belum dijawab (pilih skala 1 sampai 5).` });
+      stored.push({ id: q.pertanyaan_id_string, teks: q.teks, nilai });
+    }
+    try {
+      await pool.query('INSERT INTO evaluasi_respon (respon_id_string, event_id_string, jenis, email, jawaban, saran) VALUES (?,?,?,?,?,?)',
+        [`evr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, eventId, jenis, email, JSON.stringify(stored), saran || null]);
+    } catch (err: any) {
+      if (err?.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'Anda sudah mengisi evaluasi ini untuk event tersebut.' });
+      throw err;
+    }
+    return res.status(201).json({ success: true });
+  } catch (e) { console.error('[Evaluasi submit]', e); return res.status(500).json({ error: 'Gagal mengirim evaluasi. Coba lagi.' }); }
+});
+
+// -- Pengelolaan pertanyaan: hanya Super Admin --
+async function requireSuperadminEval(req: any, res: any) {
+  const user = await requireStaff(req, res);
+  if (!user) return null;
+  if (user.role !== 'superadmin') { res.status(403).json({ error: 'Pertanyaan evaluasi hanya dapat dikelola Super Admin.' }); return null; }
+  return user;
+}
+const mapEvalQuestion = (r: any) => ({ id: r.pertanyaan_id_string, jenis: r.jenis, teks: r.teks, urutan: Number(r.urutan), isAktif: Boolean(Number(r.is_aktif)) });
+
+app.get('/api/evaluasi/pertanyaan', async (req, res) => {
+  try {
+    const user = await requireSuperadminEval(req, res); if (!user) return;
+    const pool = await getPool();
+    const [rows] = await pool.query('SELECT * FROM evaluasi_pertanyaan ORDER BY jenis ASC, urutan ASC, id ASC');
+    return res.json({ pertanyaan: (rows as any[]).map(mapEvalQuestion) });
+  } catch (e) { console.error('[Evaluasi pertanyaan GET]', e); return res.status(500).json({ error: 'Gagal memuat pertanyaan evaluasi.' }); }
+});
+
+app.post('/api/evaluasi/pertanyaan', async (req, res) => {
+  try {
+    const user = await requireSuperadminEval(req, res); if (!user) return;
+    const jenis = parseEvalJenis(req.body?.jenis);
+    const teks = String(req.body?.teks ?? '').replace(/\s+/g, ' ').trim();
+    if (!jenis) return res.status(400).json({ error: 'Jenis evaluasi tidak valid.' });
+    if (!teks || teks.length > 500) return res.status(400).json({ error: 'Pertanyaan wajib diisi (maksimal 500 karakter).' });
+    const pool = await getPool();
+    const [mx] = await pool.query('SELECT COALESCE(MAX(urutan),0) AS m FROM evaluasi_pertanyaan WHERE jenis=?', [jenis]);
+    const id = `evq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    await pool.query('INSERT INTO evaluasi_pertanyaan (pertanyaan_id_string, jenis, teks, urutan) VALUES (?,?,?,?)', [id, jenis, teks, Number((mx as any[])[0]?.m ?? 0) + 1]);
+    return res.status(201).json({ success: true, id });
+  } catch (e) { console.error('[Evaluasi pertanyaan POST]', e); return res.status(500).json({ error: 'Gagal menambah pertanyaan.' }); }
+});
+
+app.put('/api/evaluasi/pertanyaan/:id', async (req, res) => {
+  try {
+    const user = await requireSuperadminEval(req, res); if (!user) return;
+    const teks = String(req.body?.teks ?? '').replace(/\s+/g, ' ').trim();
+    if (!teks || teks.length > 500) return res.status(400).json({ error: 'Pertanyaan wajib diisi (maksimal 500 karakter).' });
+    const pool = await getPool();
+    const [r] = await pool.query('UPDATE evaluasi_pertanyaan SET teks=?, is_aktif=? WHERE pertanyaan_id_string=?', [teks, req.body?.isAktif === false ? 0 : 1, String(req.params.id)]);
+    if (!(r as any).affectedRows) return res.status(404).json({ error: 'Pertanyaan tidak ditemukan.' });
+    return res.json({ success: true });
+  } catch (e) { console.error('[Evaluasi pertanyaan PUT]', e); return res.status(500).json({ error: 'Gagal mengubah pertanyaan.' }); }
+});
+
+// Jawaban yang sudah masuk menyimpan salinan teks pertanyaan, jadi menghapus pertanyaan tidak merusak hasil lama.
+app.delete('/api/evaluasi/pertanyaan/:id', async (req, res) => {
+  try {
+    const user = await requireSuperadminEval(req, res); if (!user) return;
+    const pool = await getPool();
+    await pool.query('DELETE FROM evaluasi_pertanyaan WHERE pertanyaan_id_string=?', [String(req.params.id)]);
+    return res.json({ success: true });
+  } catch (e) { console.error('[Evaluasi pertanyaan DELETE]', e); return res.status(500).json({ error: 'Gagal menghapus pertanyaan.' }); }
+});
+
+// -- Hasil: Super Admin (semua event) dan Mitra (hanya event miliknya) --
+const avg = (nums: number[]) => (nums.length ? Math.round((nums.reduce((a, b) => a + b, 0) / nums.length) * 100) / 100 : null);
+
+app.get('/api/evaluasi/ringkasan', async (req, res) => {
+  try {
+    const user = await requireStaff(req, res); if (!user) return;
+    const pool = await getPool();
+    const [evs] = user.role === 'superadmin'
+      ? await pool.query("SELECT proposal_id_string, nama_kegiatan, tanggal_kegiatan FROM training_proposals WHERE status='disetujui' ORDER BY id DESC")
+      : await pool.query("SELECT proposal_id_string, nama_kegiatan, tanggal_kegiatan FROM training_proposals WHERE status='disetujui' AND mitra_id_string=? ORDER BY id DESC", [String(user.id)]);
+    const ids = (evs as any[]).map(e => String(e.proposal_id_string));
+    const stats = new Map<string, { jumlah: number; nilai: number[] }>();
+    if (ids.length) {
+      const [resp] = await pool.query('SELECT event_id_string, jenis, jawaban FROM evaluasi_respon WHERE event_id_string IN (?)', [ids]);
+      for (const r of resp as any[]) {
+        const key = `${r.event_id_string}|${r.jenis}`;
+        const st = stats.get(key) ?? { jumlah: 0, nilai: [] };
+        st.jumlah += 1;
+        for (const a of jsonParse<any[]>(r.jawaban, [])) if (Number.isFinite(Number(a?.nilai))) st.nilai.push(Number(a.nilai));
+        stats.set(key, st);
+      }
+    }
+    const pick = (id: string, jenis: EvalJenis) => { const st = stats.get(`${id}|${jenis}`); return { jumlah: st?.jumlah ?? 0, rata: st ? avg(st.nilai) : null }; };
+    return res.json({ events: (evs as any[]).map(e => ({
+      eventId: String(e.proposal_id_string), namaKegiatan: e.nama_kegiatan, tanggalKegiatan: dateOnly(e.tanggal_kegiatan) || '',
+      kegiatan: pick(String(e.proposal_id_string), 'kegiatan'), narasumber: pick(String(e.proposal_id_string), 'narasumber'),
+    })) });
+  } catch (e) { console.error('[Evaluasi ringkasan]', e); return res.status(500).json({ error: 'Gagal memuat ringkasan evaluasi.' }); }
+});
+
+app.get('/api/evaluasi/hasil/:eventId', async (req, res) => {
+  try {
+    const user = await requireStaff(req, res); if (!user) return;
+    const pool = await getPool();
+    const eventId = String(req.params.eventId);
+    const [evRows] = await pool.query('SELECT nama_kegiatan, mitra_id_string FROM training_proposals WHERE proposal_id_string=? LIMIT 1', [eventId]);
+    const ev = (evRows as any[])[0];
+    if (!ev) return res.status(404).json({ error: 'Event tidak ditemukan.' });
+    if (user.role !== 'superadmin' && String(ev.mitra_id_string ?? '') !== String(user.id)) return res.status(403).json({ error: 'Anda hanya dapat melihat evaluasi event milik sendiri.' });
+
+    const build = async (jenis: EvalJenis) => {
+      const [resp] = await pool.query('SELECT jawaban, saran, created_at FROM evaluasi_respon WHERE event_id_string=? AND jenis=? ORDER BY id DESC', [eventId, jenis]);
+      const order = new Map((await getEvalQuestions(pool, jenis, false)).map(q => [q.pertanyaan_id_string as string, Number(q.urutan)]));
+      const per = new Map<string, { id: string; teks: string; sebaran: number[]; nilai: number[] }>();
+      const semua: number[] = [];
+      const saran: { teks: string; tanggal: string }[] = [];
+      for (const r of resp as any[]) {
+        for (const a of jsonParse<any[]>(r.jawaban, [])) {
+          const n = Number(a?.nilai);
+          if (!Number.isInteger(n) || n < 1 || n > 5) continue;
+          const cur = per.get(String(a.id)) ?? { id: String(a.id), teks: String(a.teks ?? ''), sebaran: [0, 0, 0, 0, 0], nilai: [] };
+          cur.sebaran[n - 1] += 1; cur.nilai.push(n); semua.push(n);
+          per.set(cur.id, cur);
+        }
+        if (r.saran) saran.push({ teks: String(r.saran), tanggal: r.created_at ? new Date(r.created_at).toISOString() : '' });
+      }
+      const pertanyaan = Array.from(per.values())
+        .sort((a, b) => (order.get(a.id) ?? 9999) - (order.get(b.id) ?? 9999))
+        .map(q => ({ id: q.id, teks: q.teks, jumlah: q.nilai.length, rata: avg(q.nilai), sebaran: q.sebaran }));
+      return { jumlahResponden: (resp as any[]).length, rata: avg(semua), pertanyaan, saran };
+    };
+    return res.json({ namaKegiatan: ev.nama_kegiatan, kegiatan: await build('kegiatan'), narasumber: await build('narasumber') });
+  } catch (e) { console.error('[Evaluasi hasil]', e); return res.status(500).json({ error: 'Gagal memuat hasil evaluasi.' }); }
+});
+
 // ---- Kosakata Isyarat Keislaman (publik dibaca, staff mengelola) ----
 app.get('/api/kosakata-isyarat', async (_req, res) => {
   try {
     const pool = await getPool();
-    const [rows] = await pool.query('SELECT * FROM kosakata_isyarat ORDER BY kata ASC');
+    const [rows] = await pool.query('SELECT * FROM kosakata_isyarat ORDER BY urutan ASC, kata ASC');
     return res.json({ kosakata: (rows as any[]).map(r => ({
       id: r.kata_id_string,
       kata: r.kata,
@@ -3767,23 +4394,81 @@ app.get('/api/kosakata-isyarat', async (_req, res) => {
   } catch (e) { console.error('[Kosakata GET]', e); return res.status(500).json({ error: 'Gagal mengambil kosakata isyarat.' }); }
 });
 
+// Validasi bersama untuk tambah & ubah kosakata.
+function parseKosakataBody(b: any): { error?: string; value?: { kata: string; kategori: string | null; deskripsi: string | null; videoUrl: string; gambarUrl: string } } {
+  const kata = String(b?.kata ?? '').trim();
+  if (!kata) return { error: 'Kata wajib diisi.' };
+  const videoUrl = String(b?.videoUrl ?? '').trim();
+  if (videoUrl && !/^https?:\/\//i.test(videoUrl)) return { error: 'Tautan video harus diawali http:// atau https://' };
+  // Gambar: tautan http(s) atau gambar kecil hasil unggahan (data URL). Format lain ditolak.
+  const gambarUrl = String(b?.gambarUrl ?? '').trim();
+  if (gambarUrl && !/^(https?:\/\/|data:image\/(png|jpe?g|webp|gif);base64,)/i.test(gambarUrl)) return { error: 'Gambar tidak valid. Gunakan file gambar atau tautan http(s).' };
+  if (gambarUrl.length > 1_500_000) return { error: 'Ukuran gambar terlalu besar.' };
+  return { value: { kata, kategori: String(b?.kategori ?? '').trim() || null, deskripsi: String(b?.deskripsi ?? '').trim() || null, videoUrl, gambarUrl } };
+}
+
 app.post('/api/kosakata-isyarat', async (req, res) => {
   try {
     const user = await requireStaff(req, res); if (!user) return;
-    const b = req.body ?? {};
-    if (!String(b.kata ?? '').trim()) return res.status(400).json({ error: 'Kata wajib diisi.' });
-    const videoUrl = String(b.videoUrl ?? '').trim();
-    if (videoUrl && !/^https?:\/\//i.test(videoUrl)) return res.status(400).json({ error: 'Tautan video harus diawali http:// atau https://' });
-    // Gambar: tautan http(s) atau gambar kecil hasil unggahan (data URL). Format lain ditolak.
-    const gambarUrl = String(b.gambarUrl ?? '').trim();
-    if (gambarUrl && !/^(https?:\/\/|data:image\/(png|jpe?g|webp|gif);base64,)/i.test(gambarUrl)) return res.status(400).json({ error: 'Gambar tidak valid. Gunakan file gambar atau tautan http(s).' });
-    if (gambarUrl.length > 1_500_000) return res.status(400).json({ error: 'Ukuran gambar terlalu besar.' });
+    const parsed = parseKosakataBody(req.body);
+    if (parsed.error || !parsed.value) return res.status(400).json({ error: parsed.error });
+    const v = parsed.value;
     const pool = await getPool();
     const id = `kata_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    await pool.query('INSERT INTO kosakata_isyarat (kata_id_string, kata, kategori, deskripsi, video_url, gambar_url) VALUES (?,?,?,?,?,?)',
-      [id, String(b.kata).trim(), b.kategori || null, b.deskripsi || null, videoUrl || null, gambarUrl || null]);
+    // Kosakata baru otomatis tampil paling akhir; Super Admin dapat memindahkannya.
+    const [maxRows] = await pool.query('SELECT COALESCE(MAX(urutan), 0) AS maks FROM kosakata_isyarat');
+    const urutan = Number((maxRows as any[])[0]?.maks || 0) + 1;
+    await pool.query('INSERT INTO kosakata_isyarat (kata_id_string, kata, kategori, deskripsi, video_url, gambar_url, urutan) VALUES (?,?,?,?,?,?,?)',
+      [id, v.kata, v.kategori, v.deskripsi, v.videoUrl || null, v.gambarUrl || null, urutan]);
     return res.status(201).json({ success: true, id });
   } catch (e) { console.error('[Kosakata POST]', e); return res.status(500).json({ error: 'Gagal menyimpan kosakata.' }); }
+});
+
+// Atur urutan tampil: hanya Super Admin. Body: { ids: [...] } = urutan baru untuk kosakata dalam satu kategori.
+// Posisi (slot urutan) yang sudah dipakai kategori itu dibagikan ulang, sehingga kategori lain tidak terganggu.
+app.put('/api/kosakata-isyarat/reorder', async (req, res) => {
+  try {
+    const user = await requireSuperadminOnly(req, res); if (!user) return;
+    const ids: string[] = Array.isArray(req.body?.ids) ? req.body.ids.map((x: unknown) => String(x)) : [];
+    if (ids.length < 2 || new Set(ids).size !== ids.length) return res.status(400).json({ error: 'Daftar urutan tidak valid.' });
+    const pool = await getPool();
+    const [rows] = await pool.query(
+      `SELECT kata_id_string AS id, urutan FROM kosakata_isyarat WHERE kata_id_string IN (${ids.map(() => '?').join(',')})`,
+      ids
+    );
+    if ((rows as any[]).length !== ids.length) return res.status(404).json({ error: 'Sebagian kosakata tidak ditemukan.' });
+    const slots = (rows as any[]).map((r) => Number(r.urutan)).sort((a, b) => a - b);
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      for (let i = 0; i < ids.length; i++) {
+        await conn.query('UPDATE kosakata_isyarat SET urutan = ? WHERE kata_id_string = ?', [slots[i], ids[i]]);
+      }
+      await conn.commit();
+    } catch (err) {
+      await conn.rollback();
+      throw err;
+    } finally {
+      conn.release();
+    }
+    return res.json({ success: true });
+  } catch (e) { console.error('[Kosakata REORDER]', e); return res.status(500).json({ error: 'Gagal menyimpan urutan kosakata.' }); }
+});
+
+app.put('/api/kosakata-isyarat/:id', async (req, res) => {
+  try {
+    const user = await requireStaff(req, res); if (!user) return;
+    const parsed = parseKosakataBody(req.body);
+    if (parsed.error || !parsed.value) return res.status(400).json({ error: parsed.error });
+    const v = parsed.value;
+    const pool = await getPool();
+    const [result] = await pool.query(
+      'UPDATE kosakata_isyarat SET kata=?, kategori=?, deskripsi=?, video_url=?, gambar_url=? WHERE kata_id_string=?',
+      [v.kata, v.kategori, v.deskripsi, v.videoUrl || null, v.gambarUrl || null, String(req.params.id)]
+    );
+    if (!(result as any).affectedRows) return res.status(404).json({ error: 'Kosakata tidak ditemukan.' });
+    return res.json({ success: true });
+  } catch (e) { console.error('[Kosakata PUT]', e); return res.status(500).json({ error: 'Gagal memperbarui kosakata.' }); }
 });
 
 app.delete('/api/kosakata-isyarat/:id', async (req, res) => {
@@ -3828,6 +4513,7 @@ async function startServer() {
       await ensurePasswordResetTable();
       await ensureRevisionSchema();
       await ensureSiteVisitsTable(await getPool());
+      await ensureContactTables();
       console.log('[MySQL] Database siap dan tersinkronisasi.');
     } catch (err) {
       console.error('[MySQL] Koneksi database gagal:', err);

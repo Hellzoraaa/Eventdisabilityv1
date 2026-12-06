@@ -297,21 +297,21 @@ export const TPQManagement: React.FC<TPQManagementProps> = ({ currentUser, onPro
         <div>
           <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-bold uppercase tracking-wide">
             <Icon name="menu_book" className="text-[16px]" />
-            Pendidikan
+            Pembelajaran
           </div>
-          <h1 className="text-[24px] md:text-[28px] font-semibold text-on-surface mt-3">Kelola Pendidikan Al-Qur’an Disabilitas</h1>
-          <p className="text-[13px] text-on-surface-variant mt-1.5 max-w-2xl">Kelola lembaga pendidikan Al-Qur’an (TPQ, Madrasah Diniyah, Pesantren, SLB, dll.) secara terpisah dari kegiatan Event.</p>
+          <h1 className="text-[24px] md:text-[28px] font-semibold text-on-surface mt-3">Kelola Pembelajaran Al-Qur’an Inklusif</h1>
+          <p className="text-[13px] text-on-surface-variant mt-1.5 max-w-2xl">Kelola lembaga pembelajaran Al-Qur’an (TPQ, Madrasah Diniyah, Pesantren, SLB, dll.) secara terpisah dari kegiatan.</p>
         </div>
         <button onClick={openNewProgramForm} className="inline-flex items-center gap-2 px-5 py-3 bg-primary hover:bg-primary/90 text-on-primary rounded-xl text-[13px] font-semibold shadow-sm cursor-pointer shrink-0">
           <Icon name="add_circle" className="text-[18px]" />
-          Daftar Pendidikan Baru
+          Daftar Pembelajaran Baru
         </button>
       </div>
 
       <div className="flex items-center gap-2 border-b border-outline-variant/30 pb-3 overflow-x-auto">
-        <button onClick={() => setActiveTab('daftar')} className={`px-4 py-2 text-[13px] font-semibold rounded-full whitespace-nowrap ${activeTab === 'daftar' ? 'bg-on-surface text-surface' : 'text-on-surface-variant hover:bg-surface-container'}`}>{currentUser.role === 'superadmin' ? 'Semua Pendidikan' : 'Pendidikan Saya'} ({programs.length})</button>
-        {(!isMitra || editingId) && <button onClick={() => (editingId ? setActiveTab('ajukan') : openNewProgramForm())} className={`px-4 py-2 text-[13px] font-semibold rounded-full whitespace-nowrap ${activeTab === 'ajukan' ? 'bg-on-surface text-surface' : 'text-on-surface-variant hover:bg-surface-container'}`}>{editingId ? 'Perbaiki Pengajuan' : 'Form Pendidikan Baru'}</button>}
-        {!isMitra && <button onClick={() => setActiveTab('peserta')} className={`px-4 py-2 text-[13px] font-semibold rounded-full whitespace-nowrap ${activeTab === 'peserta' ? 'bg-on-surface text-surface' : 'text-on-surface-variant hover:bg-surface-container'}`}>Data Peserta Pendidikan</button>}
+        <button onClick={() => setActiveTab('daftar')} className={`px-4 py-2 text-[13px] font-semibold rounded-full whitespace-nowrap ${activeTab === 'daftar' ? 'bg-on-surface text-surface' : 'text-on-surface-variant hover:bg-surface-container'}`}>{currentUser.role === 'superadmin' ? 'Semua Pembelajaran' : 'Pembelajaran Saya'} ({programs.length})</button>
+        {(!isMitra || editingId) && <button onClick={() => (editingId ? setActiveTab('ajukan') : openNewProgramForm())} className={`px-4 py-2 text-[13px] font-semibold rounded-full whitespace-nowrap ${activeTab === 'ajukan' ? 'bg-on-surface text-surface' : 'text-on-surface-variant hover:bg-surface-container'}`}>{editingId ? 'Perbaiki Pengajuan' : 'Form Pembelajaran Baru'}</button>}
+        {!isMitra && <button onClick={() => setActiveTab('peserta')} className={`px-4 py-2 text-[13px] font-semibold rounded-full whitespace-nowrap ${activeTab === 'peserta' ? 'bg-on-surface text-surface' : 'text-on-surface-variant hover:bg-surface-container'}`}>Data Peserta Pembelajaran</button>}
       </div>
 
       </>)}
@@ -321,10 +321,10 @@ export const TPQManagement: React.FC<TPQManagementProps> = ({ currentUser, onPro
 
       {activeTab === 'daftar' && (
         <div className="space-y-4">
-          {isLoading ? <div className="p-10 text-center text-on-surface-variant">Memuat data pendidikan...</div> : programs.length === 0 ? (
+          {isLoading ? <div className="p-10 text-center text-on-surface-variant">Memuat data pembelajaran...</div> : programs.length === 0 ? (
             <div className="p-12 text-center bg-surface-container-lowest rounded-2xl border border-outline-variant/30">
               <Icon name="menu_book" className="text-[48px] text-outline" />
-              <h3 className="font-semibold text-on-surface mt-3">Belum Ada Pendidikan</h3>
+              <h3 className="font-semibold text-on-surface mt-3">Belum Ada Pembelajaran</h3>
               <p className="text-[13px] text-on-surface-variant mt-2 mb-5">Daftarkan lembaga pendidikan Anda untuk ditinjau Superadmin.</p>
               <button onClick={openNewProgramForm} className="px-5 py-2.5 bg-primary text-on-primary rounded-xl text-[13px] font-semibold">Ajukan Program</button>
             </div>

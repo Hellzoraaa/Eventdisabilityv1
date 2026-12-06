@@ -208,9 +208,26 @@ export const EventManagement: React.FC<EventManagementProps> = ({
     batasPendaftaran: '',
     targetDanKuotaPeserta: 50,
     status: 'menunggu_persetujuan' as 'menunggu_persetujuan' | 'disetujui' | 'ditolak',
+    namaPretest: '',
+    namaPostest: '',
     isAktif: true,
     fotoDokumentasi: [] as string[],
+    narasumber: [] as string[],
   });
+  const [narasumberInput, setNarasumberInput] = useState('');
+
+  // Pilihan nama Pretest/Postest dari Bank Soal (hanya dimuat untuk Super Admin).
+  const [paketNames, setPaketNames] = useState<{ pretest: string[]; postest: string[] }>({ pretest: [], postest: [] });
+  useEffect(() => {
+    if (!isSuperadmin) return;
+    let alive = true;
+    fetch('/api/bank-soal').then(r => r.ok ? r.json() : null).then(d => {
+      if (!alive || !d || !Array.isArray(d.paket)) return;
+      const uniq = (t: string) => Array.from(new Map((d.paket as { tipe: string; nama: string }[]).filter(p => p.tipe === t).map(p => [p.nama.toLowerCase(), p.nama])).values());
+      setPaketNames({ pretest: uniq('pretest'), postest: uniq('postest') });
+    }).catch(() => { /* biarkan kosong */ });
+    return () => { alive = false; };
+  }, [isSuperadmin]);
 
   const [newPhotoInput, setNewPhotoInput] = useState('');
   const [photoUploadError, setPhotoUploadError] = useState('');
@@ -250,6 +267,7 @@ export const EventManagement: React.FC<EventManagementProps> = ({
     setDurasiSatuan(durasi.satuan);
     setEditingEvent(ev);
     setNewPhotoInput('');
+    setNarasumberInput('');
     setPhotoUploadError('');
     setCoordinateInput(`${ev.latitude ?? ''}, ${ev.longitude ?? ''}`);
     setRequirementRows(parseRequirementRows(ev.persyaratan));
@@ -273,8 +291,11 @@ export const EventManagement: React.FC<EventManagementProps> = ({
       batasPendaftaran: ev.batasPendaftaran ? String(ev.batasPendaftaran).slice(0, 10) : '',
       targetDanKuotaPeserta: ev.targetDanKuotaPeserta,
       status: ev.status,
+      namaPretest: ev.namaPretest || '',
+      namaPostest: ev.namaPostest || '',
       isAktif: ev.isAktif,
       fotoDokumentasi: ev.fotoDokumentasi || [],
+      narasumber: Array.isArray(ev.narasumber) ? ev.narasumber : [],
       linkGrupWa: '',
     });
 
@@ -340,6 +361,19 @@ export const EventManagement: React.FC<EventManagementProps> = ({
     reader.readAsDataURL(file);
   };
 
+  // Tambah satu atau beberapa nama narasumber (pisahkan dengan koma / baris baru); duplikat diabaikan.
+  const handleAddNarasumber = () => {
+    const names = narasumberInput.split(/[,\n;]/).map((n) => n.replace(/\s+/g, ' ').trim()).filter(Boolean);
+    if (!names.length) return;
+    setEditForm((f) => {
+      const seen = new Set(f.narasumber.map((n) => n.toLowerCase()));
+      const next = [...f.narasumber];
+      for (const n of names) { if (!seen.has(n.toLowerCase())) { seen.add(n.toLowerCase()); next.push(n.slice(0, 150)); } }
+      return { ...f, narasumber: next };
+    });
+    setNarasumberInput('');
+  };
+
   const durasiValid = Number.isInteger(Number(durasiJumlah)) && Number(durasiJumlah) >= 1;
   const tanggalBerakhirOtomatis = hitungTanggalBerakhir(editForm.tanggalKegiatan, durasiJumlah, durasiSatuan);
 
@@ -367,12 +401,14 @@ export const EventManagement: React.FC<EventManagementProps> = ({
     setIsSubmitting(true);
     try {
       // linkGrupWa disimpan lewat endpoint tersendiri, jadi tidak ikut dikirim di sini
-      const { linkGrupWa, ...eventPayload } = editForm;
+      const { linkGrupWa, narasumber, ...eventPayload } = editForm;
       const res = await fetch(`/api/events/${editingEvent.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...eventPayload,
+          // Nama narasumber hanya dikirim oleh Super Admin (server juga memeriksa peran).
+          ...(isSuperadmin ? { narasumber: [...narasumber, ...narasumberInput.split(/[,\n;]/).map((n) => n.replace(/\s+/g, ' ').trim()).filter(Boolean)] } : {}),
           durasiProgram: `${durasiJumlah} ${durasiSatuan}`,
           tanggalBerakhirKegiatan: tanggalBerakhirOtomatis || editForm.tanggalKegiatan,
           persyaratan: JSON.stringify(requirementRows.filter((row) => row.text.trim()).map((row) => ({ ...row, text: row.text.trim() }))),
@@ -448,7 +484,7 @@ export const EventManagement: React.FC<EventManagementProps> = ({
         <div>
           <div className="flex items-center gap-2">
             <h2 className="text-[22px] font-semibold text-on-surface tracking-tight">
-              Kelola Event & Pelatihan
+              Kelola Kegiatan
             </h2>
             <span className="px-2.5 py-0.5 rounded-full bg-primary/10 text-primary text-[11px] font-semibold">
               {isSuperadmin ? 'Admin Control' : 'Mitra Penyelenggara'}
@@ -456,7 +492,7 @@ export const EventManagement: React.FC<EventManagementProps> = ({
           </div>
           <p className="text-[13px] text-on-surface-variant mt-1 font-medium">
             {isSuperadmin 
-              ? 'Pantau, edit spesifikasi kuota, publish ke peta publik, atau hapus kegiatan pelatihan Al-Quran se-Indonesia.'
+              ? 'Pantau, edit spesifikasi kuota, publish ke peta publik, atau hapus kegiatan Al-Quran Inklusif.'
               : 'Kelola jadwal, perbarui deskripsi fasilitas kegiatan, dan pantau status persetujuan dari Superadmin.'}
           </p>
         </div>
@@ -922,6 +958,21 @@ export const EventManagement: React.FC<EventManagementProps> = ({
                     </select>
                   </div>
 
+                  <div>
+                    <label className="block text-[12px] font-semibold text-on-surface mb-1">Nama Pretest</label>
+                    <select value={editForm.namaPretest} onChange={(e) => setEditForm({ ...editForm, namaPretest: e.target.value })} className="w-full px-3 py-2 bg-surface-container-lowest border border-outline-variant/40 rounded-lg text-[13px] text-on-surface focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer font-medium">
+                      <option value="">{editingEvent?.namaPretest ? '— Pilih nama Pretest —' : '— Belum ditentukan —'}</option>
+                      {Array.from(new Set([...(editForm.namaPretest ? [editForm.namaPretest] : []), ...paketNames.pretest])).map(n => <option key={n} value={n}>{n}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[12px] font-semibold text-on-surface mb-1">Nama Postest</label>
+                    <select value={editForm.namaPostest} onChange={(e) => setEditForm({ ...editForm, namaPostest: e.target.value })} className="w-full px-3 py-2 bg-surface-container-lowest border border-outline-variant/40 rounded-lg text-[13px] text-on-surface focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer font-medium">
+                      <option value="">{editingEvent?.namaPostest ? '— Pilih nama Postest —' : '— Belum ditentukan —'}</option>
+                      {Array.from(new Set([...(editForm.namaPostest ? [editForm.namaPostest] : []), ...paketNames.postest])).map(n => <option key={n} value={n}>{n}</option>)}
+                    </select>
+                  </div>
+
                   <div className="flex items-center gap-3 pt-6">
                     <label className="flex items-center gap-2 cursor-pointer text-[13px] font-medium text-on-surface select-none">
                       <input
@@ -1006,6 +1057,55 @@ export const EventManagement: React.FC<EventManagementProps> = ({
               </div>
 
               </section>
+
+              {isSuperadmin && (
+                <section className="rounded-xl border border-slate-200 p-4 sm:p-5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="flex items-center gap-2 text-[13px] font-bold text-slate-800"><Icon name="record_voice_over" className="text-[24px] text-emerald-700" />Narasumber</h4>
+                    <span className="text-[11px] text-on-surface-variant font-medium">{editForm.narasumber.length} narasumber</span>
+                  </div>
+                  <p className="text-[11px] text-slate-500">Tambahkan nama narasumber kegiatan satu per satu, atau beberapa sekaligus dipisah koma. Daftar ini tampil di halaman detail event.</p>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={narasumberInput}
+                      maxLength={300}
+                      onChange={(e) => setNarasumberInput(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddNarasumber(); } }}
+                      placeholder="Nama narasumber, mis. Dr. Ahmad Fauzi, M.Pd."
+                      aria-label="Nama narasumber"
+                      className="flex-1 min-w-0 px-3.5 py-2.5 bg-surface-container-low border border-outline-variant/40 rounded-xl text-[13px] text-on-surface focus:outline-none focus:ring-1 focus:ring-primary"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddNarasumber}
+                      disabled={!narasumberInput.trim()}
+                      className="inline-flex items-center justify-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-[12px] font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      <Icon name="add" className="text-[16px]" />Tambah
+                    </button>
+                  </div>
+                  {editForm.narasumber.length > 0 ? (
+                    <ul className="flex flex-wrap gap-2">
+                      {editForm.narasumber.map((nama, index) => (
+                        <li key={`${nama}-${index}`} className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 pl-3 pr-1.5 py-1 text-[12px] font-medium text-slate-800">
+                          <span className="break-words">{nama}</span>
+                          <button
+                            type="button"
+                            onClick={() => setEditForm((f) => ({ ...f, narasumber: f.narasumber.filter((_, i) => i !== index) }))}
+                            aria-label={`Hapus narasumber ${nama}`}
+                            className="rounded-full p-0.5 text-slate-500 hover:bg-rose-100 hover:text-rose-700 cursor-pointer"
+                          >
+                            <Icon name="close" className="text-[14px]" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-[12px] text-slate-500 italic">Belum ada narasumber.</p>
+                  )}
+                </section>
+              )}
 
               <section className="rounded-xl border border-slate-200 p-4 sm:p-5 space-y-3">
               {/* FOTO DOKUMENTASI KEGIATAN */}

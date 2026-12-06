@@ -21,6 +21,9 @@ export const KosakataIsyarat: React.FC<{ currentUser?: User | null }> = ({ curre
   const [deskripsi, setDeskripsi] = useState('');
   const [videoUrl, setVideoUrl] = useState('');
   const [gambarUrl, setGambarUrl] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [reordering, setReordering] = useState(false);
+  const isSuperAdmin = currentUser?.role === 'superadmin';
 
   const load = useCallback(async () => {
     setLoading(true); setError('');
@@ -63,12 +66,63 @@ export const KosakataIsyarat: React.FC<{ currentUser?: User | null }> = ({ curre
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setSaving(true); setError('');
     try {
-      const res = await fetch('/api/kosakata-isyarat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kata, kategori, deskripsi, videoUrl, gambarUrl }) });
+      const res = await fetch(editingId ? `/api/kosakata-isyarat/${encodeURIComponent(editingId)}` : '/api/kosakata-isyarat', {
+        method: editingId ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kata, kategori, deskripsi, videoUrl, gambarUrl }),
+      });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Gagal menyimpan kosakata.');
-      setKata(''); setDeskripsi(''); setVideoUrl(''); setGambarUrl(''); setShowForm(false); await load();
+      resetForm(); setShowForm(false); await load();
     } catch (err) { setError(err instanceof Error ? err.message : 'Gagal menyimpan kosakata.'); }
     finally { setSaving(false); }
+  };
+
+  const resetForm = () => {
+    setEditingId(null); setKata(''); setKategori(KATEGORI[0]); setDeskripsi(''); setVideoUrl(''); setGambarUrl('');
+  };
+
+  const startEdit = (item: Kata) => {
+    setEditingId(item.id);
+    setKata(item.kata);
+    setKategori(item.kategori || KATEGORI[KATEGORI.length - 1]);
+    setDeskripsi(item.deskripsi);
+    setVideoUrl(item.videoUrl);
+    setGambarUrl(item.gambarUrl);
+    setError('');
+    setShowForm(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const toggleForm = () => {
+    if (showForm) { resetForm(); setShowForm(false); } else { resetForm(); setShowForm(true); }
+  };
+
+  // Urutan kustom hanya bisa diubah Super Admin, per kategori (pilih kategori dulu, tanpa pencarian).
+  const canReorder = isSuperAdmin && kategoriFilter !== 'Semua' && !search.trim();
+
+  const move = async (item: Kata, direction: -1 | 1) => {
+    if (reordering) return;
+    const group = items.filter(i => i.kategori === item.kategori);
+    const from = group.findIndex(i => i.id === item.id);
+    const to = from + direction;
+    if (from < 0 || to < 0 || to >= group.length) return;
+    const reordered = [...group];
+    [reordered[from], reordered[to]] = [reordered[to], reordered[from]];
+    // Perbarui tampilan lebih dulu; posisi kategori lain tidak berubah.
+    const positions = items.map((it, idx) => (it.kategori === item.kategori ? idx : -1)).filter(idx => idx >= 0);
+    const next = [...items];
+    positions.forEach((pos, k) => { next[pos] = reordered[k]; });
+    setItems(next);
+    setReordering(true); setError('');
+    try {
+      const res = await fetch('/api/kosakata-isyarat/reorder', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: reordered.map(i => i.id) }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Gagal menyimpan urutan.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan urutan.');
+      await load();
+    } finally { setReordering(false); }
   };
 
   const remove = async (item: Kata) => {
@@ -87,11 +141,11 @@ export const KosakataIsyarat: React.FC<{ currentUser?: User | null }> = ({ curre
     <div className="space-y-5 p-4 md:p-7">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl md:text-3xl font-bold text-slate-900">Kosakata Isyarat Keislaman</h1>
+          <h1 className="text-2xl md:text-3xl font-bold text-slate-900">Kosaisyarat Keislaman</h1>
           <p className="text-sm text-slate-600 mt-1.5">Perbendaharaan kosakata bahasa isyarat untuk istilah-istilah keislaman.</p>
         </div>
         {canManage && (
-          <button onClick={() => setShowForm(v => !v)} className="inline-flex items-center gap-2 px-5 py-2.5 bg-primary text-on-primary rounded-xl text-[13px] font-semibold cursor-pointer">
+          <button onClick={toggleForm} className="inline-flex items-center gap-2 px-5 py-2.5 bg-primary text-on-primary rounded-xl text-[13px] font-semibold cursor-pointer">
             <Icon name="add_circle" className="text-[18px]" />{showForm ? 'Tutup Form' : 'Tambah Kosakata'}
           </button>
         )}
@@ -101,9 +155,10 @@ export const KosakataIsyarat: React.FC<{ currentUser?: User | null }> = ({ curre
 
       {canManage && showForm && (
         <form onSubmit={submit} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 text-[13px]">
+          <h2 className="text-base font-bold text-slate-900">{editingId ? 'Edit Kosakata' : 'Tambah Kosakata'}</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div><label className="block font-semibold mb-1">Kata / Istilah *</label><input required value={kata} onChange={e => setKata(e.target.value)} className={inputCls} placeholder="Contoh: Wudhu" /></div>
-            <div><label className="block font-semibold mb-1">Kategori</label><select value={kategori} onChange={e => setKategori(e.target.value)} className={inputCls}>{KATEGORI.map(k => <option key={k}>{k}</option>)}</select></div>
+            <div><label className="block font-semibold mb-1">Kategori</label><select value={kategori} onChange={e => setKategori(e.target.value)} className={inputCls}>{(KATEGORI.includes(kategori) ? KATEGORI : [...KATEGORI, kategori]).map(k => <option key={k}>{k}</option>)}</select></div>
           </div>
           <div><label className="block font-semibold mb-1">Cara Isyarat / Keterangan</label><textarea rows={3} value={deskripsi} onChange={e => setDeskripsi(e.target.value)} className={inputCls} placeholder="Jelaskan gerakan isyarat" /></div>
           <div>
@@ -118,8 +173,8 @@ export const KosakataIsyarat: React.FC<{ currentUser?: User | null }> = ({ curre
           </div>
           <div><label className="block font-semibold mb-1">Tautan Video (YouTube)</label><input type="url" value={videoUrl} onChange={e => setVideoUrl(e.target.value)} className={inputCls} placeholder="https://www.youtube.com/watch?v=..." /></div>
           <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
-            <button type="button" onClick={() => setShowForm(false)} className="px-5 py-2.5 rounded-xl font-semibold hover:bg-slate-100">Batal</button>
-            <button disabled={saving} type="submit" className="px-6 py-2.5 bg-primary text-on-primary rounded-xl font-semibold disabled:opacity-50">{saving ? 'Menyimpan...' : 'Simpan'}</button>
+            <button type="button" onClick={() => { resetForm(); setShowForm(false); }} className="px-5 py-2.5 rounded-xl font-semibold hover:bg-slate-100">Batal</button>
+            <button disabled={saving} type="submit" className="px-6 py-2.5 bg-primary text-on-primary rounded-xl font-semibold disabled:opacity-50">{saving ? 'Menyimpan...' : editingId ? 'Simpan Perubahan' : 'Simpan'}</button>
           </div>
         </form>
       )}
@@ -130,6 +185,14 @@ export const KosakataIsyarat: React.FC<{ currentUser?: User | null }> = ({ curre
           <option>Semua</option>{KATEGORI.map(k => <option key={k}>{k}</option>)}
         </select>
       </div>
+
+      {isSuperAdmin && (
+        <p className="text-[12px] text-slate-500 -mt-2">
+          {canReorder
+            ? 'Urutan kustom: gunakan tombol ▲ ▼ pada kartu untuk memindahkan kosakata dalam kategori ini. Urutan yang sama dipakai di halaman publik.'
+            : 'Untuk mengatur urutan tampil, pilih satu kategori pada filter di atas (kosongkan kolom pencarian).'}
+        </p>
+      )}
 
       {loading ? <div className="rounded-2xl bg-white border border-slate-200 p-10 text-center text-slate-500">Memuat kosakata…</div>
         : shown.length === 0 ? <div className="rounded-2xl bg-white border border-slate-200 p-10 text-center text-slate-500">Belum ada kosakata.</div>
@@ -144,8 +207,22 @@ export const KosakataIsyarat: React.FC<{ currentUser?: User | null }> = ({ curre
               {i.gambarUrl && <img src={i.gambarUrl} alt={i.kata} loading="lazy" className="w-full max-h-48 object-contain rounded-xl bg-slate-50 border border-slate-100" />}
               {i.videoUrl && <VideoPlayer url={i.videoUrl} title={`${i.kata} (isyarat)`} />}
               {canManage && (
-                <div className="flex items-center mt-auto pt-2">
-                  <button onClick={() => void remove(i)} className="ml-auto text-[12px] font-semibold text-rose-700 hover:underline">Hapus</button>
+                <div className="flex items-center gap-3 mt-auto pt-2">
+                  {canReorder && (() => {
+                    const group = items.filter(x => x.kategori === i.kategori);
+                    const pos = group.findIndex(x => x.id === i.id);
+                    return (
+                      <div className="flex items-center gap-1" role="group" aria-label={`Urutan ${i.kata}`}>
+                        <button type="button" disabled={reordering || pos <= 0} onClick={() => void move(i, -1)} aria-label={`Naikkan ${i.kata}`} title="Naikkan" className="h-7 w-7 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-30 cursor-pointer">▲</button>
+                        <button type="button" disabled={reordering || pos >= group.length - 1} onClick={() => void move(i, 1)} aria-label={`Turunkan ${i.kata}`} title="Turunkan" className="h-7 w-7 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-30 cursor-pointer">▼</button>
+                        <span className="ml-1 text-[11px] text-slate-500">#{pos + 1}</span>
+                      </div>
+                    );
+                  })()}
+                  <div className="ml-auto flex items-center gap-4">
+                    <button onClick={() => startEdit(i)} className="text-[12px] font-semibold text-sky-700 hover:underline">Edit</button>
+                    <button onClick={() => void remove(i)} className="text-[12px] font-semibold text-rose-700 hover:underline">Hapus</button>
+                  </div>
                 </div>
               )}
             </article>

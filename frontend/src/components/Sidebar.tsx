@@ -15,12 +15,14 @@ interface SidebarProps {
     | 'manage_events'
     | 'manage_tpq'
     | 'bank_soal'
+    | 'evaluasi'
     | 'kosakata'
     | 'approvals'
     | 'participants'
     | 'disabilities'
     | 'settings'
-    | 'articles';
+    | 'articles'
+    | 'contacts';
   currentUser: User | null;
   appSettings?: ApplicationSettings;
   onNavigate: (view: any) => void;
@@ -183,7 +185,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={() => handleItemClick(() => onNavigate('events'))}
             className={navItemClass(isItemActive('events'))}
           >
-            <Icon name="calendar" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Event Pelatihan</span>
+            <Icon name="calendar" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Kegiatan</span>
           </button>
 
           {/* Peta Mitra & Yayasan */}
@@ -200,7 +202,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             })}
             className={navItemClass(isItemActive('map'))}
           >
-            <Icon name="map-pin" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Peta Mitra & Yayasan</span>
+            <Icon name="map-pin" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Peta Mitra</span>
           </button>
 
           {/* KELOLA & MASTER Group */}
@@ -223,7 +225,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => handleItemClick(() => onNavigate('manage_events'))}
               className={navItemClass(isItemActive('manage_events'))}
             >
-              <Icon name="briefcase" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Kelola Event</span>
+              <Icon name="briefcase" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Kelola Kegiatan</span>
             </button>
           )}
 
@@ -233,14 +235,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => handleItemClick(() => onNavigate('manage_tpq'))}
               className={navItemClass(isItemActive('manage_tpq'))}
             >
-              <Icon name="book-open" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Kelola Pendidikan</span>
+              <Icon name="book-open" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Kelola Pembelajaran</span>
             </button>
           )}
 
           {/* Manajemen Artikel (Super Admin only) */}
           {currentUser && currentUser.role === 'superadmin' && (
             <button onClick={() => handleItemClick(() => onNavigate('articles'))} className={navItemClass(isItemActive('articles'))}>
-              <Icon name="file-text" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Manajemen Artikel</span>
+              <Icon name="file-text" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Manajemen Materi</span>
+            </button>
+          )}
+
+          {/* Kontak & Bantuan (Super Admin only) */}
+          {currentUser && currentUser.role === 'superadmin' && (
+            <button onClick={() => handleItemClick(() => onNavigate('contacts'))} className={navItemClass(isItemActive('contacts'))}>
+              <Icon name="chat" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Kontak & Bantuan</span>
             </button>
           )}
 
@@ -254,12 +263,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           )}
 
-          {/* Kosakata Isyarat Keislaman */}
+          {/* Evaluasi kegiatan & narasumber (Super Admin: semua event; Mitra: hanya event miliknya) */}
+          {currentUser && (currentUser.role === 'superadmin' || currentUser.role === 'mitra') && (
+            <button
+              onClick={() => handleItemClick(() => onNavigate('evaluasi'))}
+              className={navItemClass(isItemActive('evaluasi'))}
+            >
+              <Icon name="star" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Evaluasi</span>
+            </button>
+          )}
+
+          {/* Kosaisyarat Keislaman */}
           <button
             onClick={() => handleItemClick(() => onNavigate('kosakata'))}
             className={navItemClass(isItemActive('kosakata'))}
           >
-            <Icon name="book" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Kosakata Isyarat Keislaman</span>
+            <Icon name="book" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Kosaisyarat Keislaman</span>
           </button>
 
           {/* Data Peserta (Super Admin: semua peserta; Mitra: hanya peserta event/program miliknya) */}

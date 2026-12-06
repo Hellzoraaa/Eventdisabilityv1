@@ -37,7 +37,10 @@ import { applyThemeColors } from './utils/themeColors.ts';
 import { EventDetailPage, parseEventRoute } from './components/EventDetailPage.tsx';
 import { TPQDetailPage, parseTPQRoute } from './components/TPQHomeSection.tsx';
 import { TestPage, parseTestRoute } from './components/TestPage.tsx';
+import { EvaluasiPage, parseEvaluasiRoute } from './components/EvaluasiPage.tsx';
+import { EvaluasiManagement } from './components/EvaluasiManagement.tsx';
 import { ArticleManagement } from './components/ArticleManagement.tsx';
+import { ContactManagement } from './components/ContactManagement.tsx';
 import { InvitationEventPage } from './components/InvitationEventPage.tsx';
 
 export default function App() {
@@ -52,17 +55,20 @@ export default function App() {
     | 'manage_events'
     | 'manage_tpq'
     | 'bank_soal'
+    | 'evaluasi'
     | 'kosakata'
     | 'approvals'
     | 'participants'
     | 'disabilities'
     | 'settings'
     | 'articles'
+    | 'contacts'
   >('events');
   const [eventRoute, setEventRoute] = useState(() => parseEventRoute(window.location.hash));
   const [invitationToken, setInvitationToken] = useState<string | null>(() => window.location.hash.match(/^#undangan\/([^/?#]+)/)?.[1] || null);
   const [tpqRoute, setTpqRoute] = useState(() => parseTPQRoute(window.location.hash));
   const [testRoute, setTestRoute] = useState(() => parseTestRoute(window.location.hash));
+  const [evaluasiRoute, setEvaluasiRoute] = useState(() => parseEvaluasiRoute(window.location.hash));
 
   // Auth state
   const [currentUser, setCurrentUser] = useState<User | null>(null);
@@ -295,10 +301,12 @@ export default function App() {
       setInvitationToken(invitation ? decodeURIComponent(invitation[1]) : null);
       const tpq = parseTPQRoute(window.location.hash);
       const test = parseTestRoute(window.location.hash);
+      const evaluasi = parseEvaluasiRoute(window.location.hash);
       setEventRoute(route);
       setTpqRoute(tpq);
       setTestRoute(test);
-      if (route || tpq || test || invitation) setActiveView('events');
+      setEvaluasiRoute(evaluasi);
+      if (route || tpq || test || evaluasi || invitation) setActiveView('events');
     };
 
     handleHash();
@@ -561,6 +569,11 @@ export default function App() {
   // Halaman Test peserta (#test/pretest | #test/postest): validasi email -> pilih event -> kerjakan soal.
   if (activeView === 'events' && testRoute) {
     return <TestPage tipe={testRoute.tipe} appSettings={appSettings} />;
+  }
+
+  // Halaman Evaluasi peserta (#evaluasi/kegiatan | #evaluasi/narasumber): validasi email -> pilih event -> isi survei.
+  if (activeView === 'events' && evaluasiRoute) {
+    return <EvaluasiPage jenis={evaluasiRoute.jenis} appSettings={appSettings} />;
   }
 
   // Detail program TPQ juga halaman penuh (#tpq/<id>), bukan modal/pop-up.
@@ -841,7 +854,7 @@ export default function App() {
                     }}
                     className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-1.5 rounded-lg sm:rounded-xl bg-surface-container-lowest text-primary border border-primary/30 font-semibold text-[11px] sm:text-[13px] shadow-xs hover:bg-primary-container/20 transition-all cursor-pointer"
                   >
-                    <span>1. Event Pelatihan</span>
+                    <span>1. Kegiatan</span>
                     <span className="px-1.5 py-0.2 rounded-full bg-primary/10 text-primary text-[10px] sm:text-[11px] font-bold">
                       {proposals.filter(e => e.isAktif && e.status === 'disetujui' && String(e.publishMode || '').toLowerCase() !== 'private' && !e.invitationToken).length}
                     </span>
@@ -852,7 +865,7 @@ export default function App() {
                     }}
                     className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-1.5 rounded-lg sm:rounded-xl bg-surface-container-lowest text-secondary border border-secondary/30 font-semibold text-[11px] sm:text-[13px] shadow-xs hover:bg-secondary-container/20 transition-all cursor-pointer"
                   >
-                    <span>2. Peta Mitra & Yayasan</span>
+                    <span>2. Peta Mitra</span>
                     <span className="px-1.5 py-0.2 rounded-full bg-secondary/10 text-secondary text-[10px] sm:text-[11px] font-bold">
                       {communities.length}
                     </span>
@@ -878,7 +891,7 @@ export default function App() {
                     }}
                     className="text-[12px] text-primary hover:underline font-semibold flex items-center gap-1 cursor-pointer"
                   >
-                    <span>Lihat Peta Mitra & Yayasan</span>
+                    <span>Lihat Peta Mitra</span>
                     <Icon name="arrow_downward" className="text-[16px]" />
                   </button>
                 </div>
@@ -909,7 +922,7 @@ export default function App() {
                     }}
                     className="text-[12px] text-secondary hover:underline font-semibold flex items-center gap-1 cursor-pointer"
                   >
-                    <span>Kembali ke Atas (Event Pelatihan)</span>
+                    <span>Kembali ke Atas (Kegiatan)</span>
                     <Icon name="arrow_upward" className="text-[16px]" />
                   </button>
                 </div>
@@ -933,6 +946,10 @@ export default function App() {
 
           {activeView === 'articles' && currentUser?.role === 'superadmin' && (
             <ArticleManagement />
+          )}
+
+          {activeView === 'contacts' && currentUser?.role === 'superadmin' && (
+            <ContactManagement />
           )}
 
           {activeView === 'mitra' && (
@@ -1200,6 +1217,16 @@ export default function App() {
             )
           )}
 
+          {activeView === 'evaluasi' && (
+            currentUser && (currentUser.role === 'superadmin' || currentUser.role === 'mitra') ? (
+              <EvaluasiManagement currentUser={currentUser} />
+            ) : (
+              <div className="max-w-md mx-auto px-4 py-16 text-center">
+                <LoginRequiredNotice roleRequired="mitra" customTitle="Evaluasi" customDescription="Halaman ini hanya dapat diakses Super Admin dan Mitra." onOpenLogin={() => handleOpenLogin('mitra')} />
+              </div>
+            )
+          )}
+
           {activeView === 'kosakata' && <KosakataIsyarat currentUser={currentUser} />}
 
           {activeView === 'manage_tpq' && (
@@ -1213,7 +1240,7 @@ export default function App() {
               <div className="max-w-md mx-auto px-4 py-16 text-center">
                 <LoginRequiredNotice
                   roleRequired="mitra"
-                  customTitle="Kelola Pendidikan"
+                  customTitle="Kelola Pembelajaran"
                   customDescription="Hanya Mitra dan Super Admin yang dapat mengakses halaman ini."
                   onOpenLogin={() => handleOpenLogin('mitra')}
                 />
@@ -1234,7 +1261,7 @@ export default function App() {
               <div className="max-w-md mx-auto px-4 py-16 text-center">
                 <LoginRequiredNotice
                   roleRequired="mitra"
-                  customTitle="Kelola Event Pelatihan"
+                  customTitle="Kelola Kegiatan"
                   customDescription="Hanya Mitra Penyelenggara dan Super Admin yang dapat mengakses panel pengelolaan event."
                   onOpenLogin={() => handleOpenLogin('mitra')}
                 />

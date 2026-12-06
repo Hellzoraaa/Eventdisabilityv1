@@ -6,7 +6,7 @@ import { RichContent } from './RichContent.tsx';
 // ---------------------------------------------------------------------------
 // Halaman test mandiri untuk peserta, dibuka melalui tautan Pretest/Posttest dari dashboard.
 //   #test/pretest  |  #test/postest
-// Alur: isi email -> sistem mengecek event yang diikuti -> pilih event -> kerjakan soal -> nilai.
+// Alur: isi email -> sistem mengecek event yang diikuti -> pilih event -> pilih paket soal (Isyarat / Braille) -> kerjakan soal -> nilai.
 // Kunci jawaban tidak pernah dikirim ke browser; penilaian dilakukan di server.
 // ---------------------------------------------------------------------------
 
@@ -18,7 +18,9 @@ export function parseTestRoute(hash: string): TestRoute | null {
   return match ? { tipe: match[1] as TestTipe } : null;
 }
 
-interface TestEvent { eventId: string; namaKegiatan: string; jumlahSoal: number; sudahMengerjakan: boolean }
+interface TestPaket { id: string; nama: string; kategori: 'isyarat' | 'braille'; jumlahSoal: number }
+// Paket yang tersedia ditentukan per event (nama Pretest/Postest ditetapkan Super Admin saat persetujuan event).
+interface TestEvent { eventId: string; namaKegiatan: string; sudahMengerjakan: boolean; namaPaket: string | null; paket: TestPaket[] }
 interface TestSoal { id: string; pertanyaan: string; pilihan: string[] }
 interface TestResult { nilai: number; benar: number; total: number }
 
@@ -29,6 +31,7 @@ interface Props {
 
 const HURUF = ['A', 'B', 'C', 'D', 'E'];
 const LABEL: Record<TestTipe, string> = { pretest: 'Pretest', postest: 'Postest' };
+const KATEGORI_LABEL: Record<TestPaket['kategori'], string> = { isyarat: 'Isyarat', braille: 'Braille' };
 
 async function postJson<T>(url: string, body: unknown): Promise<T> {
   const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -38,10 +41,11 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
 }
 
 export const TestPage: React.FC<Props> = ({ tipe, appSettings }) => {
-  const [step, setStep] = useState<'email' | 'events' | 'quiz' | 'result'>('email');
+  const [step, setStep] = useState<'email' | 'events' | 'paket' | 'quiz' | 'result'>('email');
   const [email, setEmail] = useState('');
   const [events, setEvents] = useState<TestEvent[]>([]);
   const [activeEvent, setActiveEvent] = useState<TestEvent | null>(null);
+  const [activePaket, setActivePaket] = useState<TestPaket | null>(null);
   const [soal, setSoal] = useState<TestSoal[]>([]);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [result, setResult] = useState<TestResult | null>(null);
@@ -53,7 +57,7 @@ export const TestPage: React.FC<Props> = ({ tipe, appSettings }) => {
 
   // Pindah antara Pretest <-> Postest dari menu: mulai dari awal.
   useEffect(() => {
-    setStep('email'); setEvents([]); setActiveEvent(null); setSoal([]); setAnswers({}); setResult(null); setError('');
+    setStep('email'); setEvents([]); setActiveEvent(null); setActivePaket(null); setSoal([]); setAnswers({}); setResult(null); setError('');
     window.scrollTo(0, 0);
   }, [tipe]);
 
@@ -72,23 +76,26 @@ export const TestPage: React.FC<Props> = ({ tipe, appSettings }) => {
     finally { setBusy(false); }
   };
 
-  const startTest = async (ev: TestEvent) => {
+  // Setelah event dipilih, peserta memilih paket soal (Isyarat / Braille).
+  const chooseEvent = (ev: TestEvent) => { setActiveEvent(ev); setError(''); setStep('paket'); window.scrollTo(0, 0); };
+
+  const startTest = async (ev: TestEvent, paket: TestPaket) => {
     setBusy(true); setError('');
     try {
-      const data = await postJson<{ soal: TestSoal[] }>('/api/test/start', { tipe, email, eventId: ev.eventId });
-      setActiveEvent(ev); setSoal(data.soal); setAnswers({}); setStep('quiz');
+      const data = await postJson<{ soal: TestSoal[] }>('/api/test/start', { tipe, email, eventId: ev.eventId, paketId: paket.id });
+      setActiveEvent(ev); setActivePaket(paket); setSoal(data.soal); setAnswers({}); setStep('quiz');
       window.scrollTo(0, 0);
     } catch (err) { setError(err instanceof Error ? err.message : 'Gagal memuat soal.'); }
     finally { setBusy(false); }
   };
 
   const submitTest = async () => {
-    if (!activeEvent) return;
+    if (!activeEvent || !activePaket) return;
     const unanswered = soal.filter(s => !answers[s.id]).length;
     if (unanswered > 0 && !window.confirm(`Masih ada ${unanswered} soal yang belum dijawab. Kirim jawaban sekarang?`)) return;
     setBusy(true); setError('');
     try {
-      const data = await postJson<TestResult>('/api/test/submit', { tipe, email, eventId: activeEvent.eventId, jawaban: answers });
+      const data = await postJson<TestResult>('/api/test/submit', { tipe, email, eventId: activeEvent.eventId, paketId: activePaket.id, jawaban: answers });
       setResult(data); setStep('result');
       // Tandai selesai agar tidak bisa dipilih lagi di daftar event.
       setEvents(prev => prev.map(x => x.eventId === activeEvent.eventId ? { ...x, sudahMengerjakan: true } : x));
@@ -185,19 +192,19 @@ export const TestPage: React.FC<Props> = ({ tipe, appSettings }) => {
 
             <ul className="space-y-3">
               {events.map(ev => {
-                const unavailable = ev.sudahMengerjakan || ev.jumlahSoal === 0;
+                const unavailable = ev.sudahMengerjakan || ev.paket.length === 0;
                 return (
                   <li key={ev.eventId}>
                     <button
                       type="button"
                       disabled={busy || unavailable}
-                      onClick={() => void startTest(ev)}
+                      onClick={() => chooseEvent(ev)}
                       className={`w-full text-left bg-white rounded-2xl border p-5 flex items-center justify-between gap-4 transition-colors ${unavailable ? 'border-slate-200 opacity-70 cursor-not-allowed' : 'border-slate-200 hover:border-emerald-600 hover:bg-emerald-50/40 cursor-pointer'}`}
                     >
                       <span className="min-w-0">
                         <span className="block text-[15px] font-bold text-slate-900">{ev.namaKegiatan}</span>
                         <span className="block text-[12px] text-slate-500 mt-1">
-                          {ev.sudahMengerjakan ? `${label} sudah dikerjakan` : ev.jumlahSoal === 0 ? `Soal ${label} belum tersedia` : `${ev.jumlahSoal} soal`}
+                          {ev.sudahMengerjakan ? `${label} sudah dikerjakan` : ev.paket.length === 0 ? `Soal ${label} belum tersedia` : ev.namaPaket ? `${ev.namaPaket} · ${ev.paket.length} paket` : `${ev.paket.length} paket tersedia`}
                         </span>
                       </span>
                       {ev.sudahMengerjakan
@@ -211,12 +218,55 @@ export const TestPage: React.FC<Props> = ({ tipe, appSettings }) => {
           </div>
         )}
 
+        {/* LANGKAH 2b: pilih paket soal */}
+        {step === 'paket' && activeEvent && (
+          <div className="space-y-4">
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-sm">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[12px] font-semibold text-slate-500">{label} untuk event</p>
+                  <p className="text-[15px] font-bold text-slate-900">{activeEvent.namaKegiatan}</p>
+                </div>
+                <button type="button" onClick={() => { setStep('events'); setActiveEvent(null); setError(''); }} className="text-[13px] font-semibold text-emerald-700 hover:underline cursor-pointer shrink-0">Ganti event</button>
+              </div>
+              <p className="text-[13px] text-slate-600 mt-3">Pilih paket {label} sesuai kategori Anda.</p>
+            </div>
+
+            {errorBox}
+
+            {(['isyarat', 'braille'] as const).map(kat => {
+              const list = activeEvent.paket.filter(x => x.kategori === kat);
+              if (list.length === 0) return null;
+              return (
+                <section key={kat} aria-label={`Paket ${KATEGORI_LABEL[kat]}`} className="space-y-3">
+                  <h2 className="text-[13px] font-bold uppercase tracking-wide text-slate-500">{KATEGORI_LABEL[kat]}</h2>
+                  <ul className="space-y-3">
+                    {list.map(pk => (
+                      <li key={pk.id}>
+                        <button type="button" disabled={busy} onClick={() => void startTest(activeEvent, pk)}
+                          className="w-full text-left bg-white rounded-2xl border border-slate-200 hover:border-emerald-600 hover:bg-emerald-50/40 p-5 flex items-center justify-between gap-4 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed">
+                          <span className="min-w-0">
+                            <span className="block text-[15px] font-bold text-slate-900 break-words">{pk.nama}</span>
+                            <span className="block text-[12px] text-slate-500 mt-1">{KATEGORI_LABEL[pk.kategori]} · {pk.jumlahSoal} soal</span>
+                          </span>
+                          <Icon name="arrow_forward" className="text-[22px] text-emerald-700 shrink-0" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              );
+            })}
+          </div>
+        )}
+
         {/* LANGKAH 3: kerjakan soal */}
-        {step === 'quiz' && activeEvent && (
+        {step === 'quiz' && activeEvent && activePaket && (
           <div className="space-y-5">
             <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
               <p className="text-[12px] font-semibold text-slate-500">{label} untuk event</p>
               <p className="text-[16px] font-bold text-slate-900">{activeEvent.namaKegiatan}</p>
+              <p className="text-[12px] font-semibold text-emerald-700 mt-0.5">{activePaket.nama} · {KATEGORI_LABEL[activePaket.kategori]}</p>
               <p className="text-[12px] text-slate-500 mt-1">{Object.keys(answers).length} dari {soal.length} soal terjawab</p>
             </div>
 
@@ -241,7 +291,7 @@ export const TestPage: React.FC<Props> = ({ tipe, appSettings }) => {
 
             {errorBox}
             <div className="flex flex-col-reverse sm:flex-row sm:justify-between gap-3">
-              <button type="button" disabled={busy} onClick={() => { if (window.confirm('Keluar dari test? Jawaban Anda belum tersimpan.')) { setStep('events'); setSoal([]); setAnswers({}); } }} className="px-5 py-3 rounded-xl text-[14px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer">
+              <button type="button" disabled={busy} onClick={() => { if (window.confirm('Keluar dari test? Jawaban Anda belum tersimpan.')) { setStep('paket'); setActivePaket(null); setSoal([]); setAnswers({}); } }} className="px-5 py-3 rounded-xl text-[14px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer">
                 Batal
               </button>
               <button type="button" disabled={busy} onClick={() => void submitTest()} className={primaryBtn}>
@@ -260,8 +310,8 @@ export const TestPage: React.FC<Props> = ({ tipe, appSettings }) => {
             <p className="text-5xl font-extrabold text-emerald-700">{result.nilai % 1 === 0 ? result.nilai : result.nilai.toFixed(2)}</p>
             <p className="text-[13px] text-slate-600">{result.benar} dari {result.total} soal dijawab benar</p>
             <div className="flex flex-col sm:flex-row justify-center gap-3 pt-2">
-              {events.some(x => !x.sudahMengerjakan && x.jumlahSoal > 0) && (
-                <button type="button" onClick={() => { setStep('events'); setResult(null); setActiveEvent(null); setSoal([]); setAnswers({}); }} className={primaryBtn}>Kerjakan Event Lain</button>
+              {events.some(x => !x.sudahMengerjakan) && (
+                <button type="button" onClick={() => { setStep('events'); setResult(null); setActiveEvent(null); setActivePaket(null); setSoal([]); setAnswers({}); }} className={primaryBtn}>Kerjakan Event Lain</button>
               )}
               <button type="button" onClick={goHome} className="px-5 py-3 rounded-xl border border-slate-200 text-[14px] font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer">Ke Beranda</button>
             </div>

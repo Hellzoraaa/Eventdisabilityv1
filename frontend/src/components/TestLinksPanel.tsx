@@ -16,6 +16,16 @@ const getTestLinks = (): TestLink[] => {
       href: `${base}#test/postest`,
       description: 'Peserta mengisi posttest setelah mengikuti pelatihan.',
     },
+    {
+      label: 'Link Evaluasi Kegiatan',
+      href: `${base}#evaluasi/kegiatan`,
+      description: 'Peserta menilai kegiatan (skala 1-5) dan memberi saran/kritik.',
+    },
+    {
+      label: 'Link Evaluasi Narasumber',
+      href: `${base}#evaluasi/narasumber`,
+      description: 'Peserta menilai narasumber (skala 1-5) dan memberi saran/kritik.',
+    },
   ];
 };
 
@@ -36,7 +46,7 @@ export const TestLinksPanel: React.FC = () => {
       <div className="mb-4 flex flex-col gap-1">
         <h2 className="flex items-center gap-2 text-[17px] font-semibold text-on-surface">
           <Icon name="link" className="text-[20px] text-primary" />
-          Link Test Peserta
+          Link Test & Evaluasi Peserta
         </h2>
         <p className="text-[13px] text-on-surface-variant">
           Bagikan tautan ini kepada peserta. Peserta masuk menggunakan email yang terdaftar pada event.

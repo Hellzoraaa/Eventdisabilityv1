@@ -128,6 +128,11 @@ export interface TrainingProposal {
   linkPendaftaran?: string;
   publishMode?: 'public' | 'private';
   invitationToken?: string;
+  /** Nama paket Pretest/Postest (Bank Soal) yang ditetapkan Super Admin saat persetujuan, mis. "Pretest 1". */
+  namaPretest?: string;
+  namaPostest?: string;
+  /** Daftar nama narasumber kegiatan, diisi Super Admin di Kelola Kegiatan. */
+  narasumber?: string[];
   linkGrupWa?: string;
   kuotaDisetujui?: number;
   isAktif: boolean;
