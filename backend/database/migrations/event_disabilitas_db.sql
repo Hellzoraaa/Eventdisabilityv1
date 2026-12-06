@@ -504,3 +504,8 @@ CREATE TABLE IF NOT EXISTS `event_kehadiran` (
   UNIQUE KEY `uq_kehadiran` (`event_id_string`,`participant_id_string`,`tanggal`),
   KEY `idx_kehadiran_event` (`event_id_string`,`tanggal`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Pembatasan formulir Hubungi Kami per perangkat / IP (di-hash).
+CALL sp_add_column_if_missing('contact_messages', 'device_id', 'VARCHAR(64) NULL');
+CALL sp_add_column_if_missing('contact_messages', 'ip_hash', 'CHAR(64) NULL');
+CALL sp_add_column_if_missing('contact_messages', 'message_hash', 'CHAR(64) NULL');

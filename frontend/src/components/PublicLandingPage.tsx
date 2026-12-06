@@ -391,6 +391,9 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
   const [contactDisabilityFormat, setContactDisabilityFormat] = useState(false);
   const [contactSuccess, setContactSuccess] = useState(false);
   const [contactLoading, setContactLoading] = useState(false);
+  // Anti-spam: honeypot (harus tetap kosong) dan waktu formulir mulai diisi.
+  const [contactHoneypot, setContactHoneypot] = useState('');
+  const contactStartedAt = useRef<number>(Date.now());
   const [contactTicketId, setContactTicketId] = useState('');
   const [copiedContactItem, setCopiedContactItem] = useState<string | null>(null);
   const [activeContactFaq, setActiveContactFaq] = useState<number | null>(null);
@@ -912,9 +915,30 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
 
   const [contactError, setContactError] = useState('');
 
+  // ID perangkat acak yang disimpan di browser; server membatasi jumlah pesan per perangkat.
+  const getDeviceId = () => {
+    const KEY = 'contact_device_id';
+    try {
+      let id = window.localStorage.getItem(KEY) || '';
+      if (!/^[A-Za-z0-9-]{16,64}$/.test(id)) {
+        id = (window.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`);
+        window.localStorage.setItem(KEY, id);
+      }
+      return id;
+    } catch {
+      return `tmp-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+    }
+  };
+
   const handleContactSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (contactLoading) return;
+    // Jeda di sisi browser: 2 menit antar pesan (server tetap memeriksa ulang).
+    try {
+      const last = Number(window.localStorage.getItem('contact_last_sent') || 0);
+      const wait = 120000 - (Date.now() - last);
+      if (last && wait > 0) { setContactError(`Pesan sudah terkirim dari perangkat ini. Tunggu ${Math.ceil(wait / 60000)} menit sebelum mengirim lagi.`); return; }
+    } catch { /* abaikan */ }
     setContactLoading(true);
     setContactError('');
     try {
@@ -931,12 +955,16 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
           disabilityType: contactDisabilityType,
           message: contactMessage,
           needsAccessibleFormat: contactDisabilityFormat,
+          deviceId: getDeviceId(),
+          formStartedAt: contactStartedAt.current,
+          website: contactHoneypot,
         }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.ticketId) {
         throw new Error(data.error || 'Pesan gagal dikirim. Silakan coba lagi.');
       }
+      try { window.localStorage.setItem('contact_last_sent', String(Date.now())); } catch { /* abaikan */ }
       setContactTicketId(data.ticketId);
       setContactSuccess(true);
     } catch (error) {
@@ -2481,6 +2509,10 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
             ) : (
               /* Active Form */
               <form onSubmit={handleContactSubmit} className="space-y-4">
+                {/* Kolom jebakan untuk bot: disembunyikan dari pengguna, pembaca layar, dan pengisi otomatis. */}
+                <div aria-hidden="true" style={{ position: 'absolute', left: '-10000px', width: 1, height: 1, overflow: 'hidden' }}>
+                  <label>Jangan diisi<input type="text" name="website" tabIndex={-1} autoComplete="off" value={contactHoneypot} onChange={(e) => setContactHoneypot(e.target.value)} /></label>
+                </div>
 
                 {/* Row 1: Nama & Email */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

@@ -3495,6 +3495,15 @@ async function ensureContactTables() {
     UNIQUE KEY uq_contact_ticket (ticket_id),
     KEY idx_contact_status_created (status, created_at)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  // Penanda perangkat & IP (di-hash) untuk pembatasan kiriman per perangkat.
+  for (const [col, ddl] of [
+    ['device_id', 'ALTER TABLE contact_messages ADD COLUMN device_id VARCHAR(64) NULL, ADD KEY idx_contact_device_created (device_id, created_at)'],
+    ['ip_hash', 'ALTER TABLE contact_messages ADD COLUMN ip_hash CHAR(64) NULL, ADD KEY idx_contact_ip_created (ip_hash, created_at)'],
+    ['message_hash', 'ALTER TABLE contact_messages ADD COLUMN message_hash CHAR(64) NULL'],
+  ] as const) {
+    const [rows] = await pool.query("SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='contact_messages' AND COLUMN_NAME=?", [col]);
+    if (!Number((rows as any[])[0]?.n)) await pool.query(ddl);
+  }
 }
 
 function mapDbContactMessage(row: any) {
@@ -3517,17 +3526,28 @@ function mapDbContactMessage(row: any) {
   };
 }
 
-// Pembatas sederhana (per IP) agar formulir publik tidak dibanjiri spam: maks 5 pesan / 10 menit.
+// Pembatas berlapis agar formulir publik tidak dibanjiri spam / request otomatis:
+//  1. Burst per IP (memori): maks 5 pesan / 10 menit.
+//  2. Per perangkat (device_id dari browser, disimpan di DB): jeda 2 menit antar pesan, maks 3 pesan / 24 jam.
+//  3. Per IP (di-hash di DB): maks 10 pesan / 24 jam.
+//  4. Per email: maks 3 pesan / 24 jam. Pesan yang sama persis dari perangkat yang sama dalam 24 jam ditolak.
+// Selain itu: kolom jebakan (honeypot) untuk bot dan batas waktu minimal pengisian formulir.
 const contactRateMap = new Map<string, number[]>();
 function isContactRateLimited(ip: string): boolean {
   const now = Date.now();
   const windowMs = 10 * 60 * 1000;
+  if (contactRateMap.size > 5000) contactRateMap.clear();
   const recent = (contactRateMap.get(ip) || []).filter((t) => now - t < windowMs);
   if (recent.length >= 5) { contactRateMap.set(ip, recent); return true; }
   recent.push(now);
   contactRateMap.set(ip, recent);
   return false;
 }
+const sha256 = (v: string) => crypto.createHash('sha256').update(`contact-salt:${v}`).digest('hex');
+const CONTACT_DEVICE_COOLDOWN_SEC = 120;
+const CONTACT_DEVICE_PER_DAY = 3;
+const CONTACT_IP_PER_DAY = 10;
+const CONTACT_EMAIL_PER_DAY = 3;
 
 // Publik: pengunjung mengirim pesan dari landing page.
 app.post('/api/public/contact', async (req, res) => {
@@ -3548,12 +3568,47 @@ app.post('/api/public/contact', async (req, res) => {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return res.status(400).json({ error: 'Format email tidak valid.' });
     }
+    // Bot: kolom jebakan terisi atau formulir dikirim terlalu cepat -> pura-pura sukses, tanpa menyimpan.
+    const startedAt = Number(body.formStartedAt);
+    if (String(body.website ?? '').trim() !== '' || (Number.isFinite(startedAt) && startedAt > 0 && Date.now() - startedAt < 3000)) {
+      return res.status(201).json({ success: true, ticketId: 'CS-' + crypto.randomInt(100000, 1000000) });
+    }
+    const deviceId = String(body.deviceId ?? '').trim();
+    if (!/^[A-Za-z0-9-]{16,64}$/.test(deviceId)) {
+      return res.status(400).json({ error: 'Perangkat tidak dikenali. Muat ulang halaman lalu coba lagi.' });
+    }
+    const ipHash = sha256(String(req.ip || 'unknown'));
     if (isContactRateLimited(String(req.ip || 'unknown'))) {
       return res.status(429).json({ error: 'Terlalu banyak pesan dalam waktu singkat. Silakan coba lagi beberapa menit lagi.' });
     }
 
     await ensureContactTables();
     const pool = await getPool();
+    const messageHash = sha256(`${email.toLowerCase()}|${message.toLowerCase().replace(/\s+/g, ' ')}`);
+    const [dev] = await pool.query(
+      `SELECT COUNT(*) AS day_count, COALESCE(MIN(TIMESTAMPDIFF(SECOND, created_at, NOW())), 999999) AS since_last
+         FROM contact_messages WHERE device_id = ? AND created_at > NOW() - INTERVAL 1 DAY`, [deviceId]);
+    const d0 = (dev as any[])[0] || {};
+    if (Number(d0.since_last) < CONTACT_DEVICE_COOLDOWN_SEC) {
+      const wait = CONTACT_DEVICE_COOLDOWN_SEC - Number(d0.since_last);
+      res.setHeader('Retry-After', String(wait));
+      return res.status(429).json({ error: `Pesan sudah terkirim dari perangkat ini. Tunggu ${Math.ceil(wait / 60)} menit sebelum mengirim lagi.` });
+    }
+    if (Number(d0.day_count) >= CONTACT_DEVICE_PER_DAY) {
+      return res.status(429).json({ error: 'Batas pengiriman pesan dari perangkat ini hari ini sudah tercapai. Silakan coba lagi besok atau hubungi WhatsApp Hotline.' });
+    }
+    const [ipc] = await pool.query('SELECT COUNT(*) AS n FROM contact_messages WHERE ip_hash = ? AND created_at > NOW() - INTERVAL 1 DAY', [ipHash]);
+    if (Number((ipc as any[])[0]?.n) >= CONTACT_IP_PER_DAY) {
+      return res.status(429).json({ error: 'Batas pengiriman pesan dari jaringan ini hari ini sudah tercapai. Silakan coba lagi besok.' });
+    }
+    const [emc] = await pool.query('SELECT COUNT(*) AS n FROM contact_messages WHERE LOWER(email) = ? AND created_at > NOW() - INTERVAL 1 DAY', [email.toLowerCase()]);
+    if (Number((emc as any[])[0]?.n) >= CONTACT_EMAIL_PER_DAY) {
+      return res.status(429).json({ error: 'Email ini sudah mengirim beberapa pesan hari ini. Tim kami akan menindaklanjuti pesan sebelumnya.' });
+    }
+    const [dup] = await pool.query('SELECT 1 FROM contact_messages WHERE (device_id = ? OR ip_hash = ?) AND message_hash = ? AND created_at > NOW() - INTERVAL 1 DAY LIMIT 1', [deviceId, ipHash, messageHash]);
+    if ((dup as any[]).length) {
+      return res.status(409).json({ error: 'Pesan yang sama sudah pernah dikirim. Mohon tunggu tindak lanjut dari tim kami.' });
+    }
     const id = crypto.randomUUID();
     let ticketId = '';
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -3565,9 +3620,9 @@ app.post('/api/public/contact', async (req, res) => {
 
     await pool.query(
       `INSERT INTO contact_messages
-         (id, ticket_id, name, email, phone, sender_role, disability_type, topic, message, needs_accessible_format)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, ticketId, name, email, phone || null, senderRole, disabilityType || null, topic, message, needsAccessibleFormat]
+         (id, ticket_id, name, email, phone, sender_role, disability_type, topic, message, needs_accessible_format, device_id, ip_hash, message_hash)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, ticketId, name, email, phone || null, senderRole, disabilityType || null, topic, message, needsAccessibleFormat, deviceId, ipHash, messageHash]
     );
     return res.status(201).json({ success: true, ticketId });
   } catch (error) {
