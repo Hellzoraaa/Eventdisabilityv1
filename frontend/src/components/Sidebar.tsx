@@ -48,19 +48,56 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const roleName = currentUser?.role === 'superadmin' ? 'Super Admin' : currentUser ? 'Mitra' : 'Peserta';
 
+  const mobileCloseRef = React.useRef<HTMLButtonElement>(null);
+  const touchStartRef = React.useRef<{ x: number; y: number } | null>(null);
+  const isDraggingRef = React.useRef(false);
+  const [dragX, setDragX] = React.useState(0);
+
   React.useEffect(() => {
     if (!isMobileOpen) return;
     const previousOverflow = document.body.style.overflow;
+    const previousFocus = document.activeElement as HTMLElement | null;
     document.body.style.overflow = 'hidden';
+    // Pindahkan fokus ke tombol tutup setelah drawer mulai bergeser masuk.
+    const focusTimer = window.setTimeout(() => mobileCloseRef.current?.focus({ preventScroll: true }), 50);
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onCloseMobile?.();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => {
+      window.clearTimeout(focusTimer);
       document.body.style.overflow = previousOverflow;
       window.removeEventListener('keydown', handleKeyDown);
+      // Kembalikan fokus ke tombol hamburger saat drawer ditutup.
+      previousFocus?.focus?.({ preventScroll: true });
     };
   }, [isMobileOpen, onCloseMobile]);
+
+  // Geser ke kiri pada drawer untuk menutupnya (gestur umum di mobile).
+  const handleTouchStart = (e: React.TouchEvent) => {
+    const t = e.touches[0];
+    touchStartRef.current = { x: t.clientX, y: t.clientY };
+    isDraggingRef.current = false;
+  };
+  const handleTouchMove = (e: React.TouchEvent) => {
+    const start = touchStartRef.current;
+    if (!start) return;
+    const t = e.touches[0];
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (!isDraggingRef.current) {
+      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.5) isDraggingRef.current = true;
+      else return;
+    }
+    setDragX(Math.min(0, dx));
+  };
+  const handleTouchEnd = () => {
+    const shouldClose = isDraggingRef.current && dragX < -72;
+    touchStartRef.current = null;
+    isDraggingRef.current = false;
+    setDragX(0);
+    if (shouldClose) onCloseMobile?.();
+  };
 
   const handleDesktopPointerEnter = () => {
     if (window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) {
@@ -73,9 +110,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       onDesktopExpandedChange?.(false);
     }
   };
-
-  const expanded = isDesktopExpanded;
-
 
   const handleItemClick = (action: () => void) => {
     action();
@@ -91,19 +125,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return activeView === viewKey;
   };
 
+  const renderContent = (isMobile = false) => {
+  // Di drawer mobile menu selalu tampil penuh (ikon + teks, rata kiri).
+  const expanded = isMobile || isDesktopExpanded;
+
   const navItemClass = (isActive: boolean) =>
-    `w-full flex items-center gap-3 ${expanded ? 'px-4 justify-start' : 'px-2 justify-center'} py-2.5 rounded-xl text-[13px] transition-all text-left cursor-pointer min-h-11 ${
+    `relative w-full flex items-center gap-3 ${expanded ? 'px-4 justify-start' : 'px-2 justify-center'} py-2.5 rounded-xl ${
+      isMobile ? 'text-[14px] min-h-12' : 'text-[13px] min-h-11'
+    } transition-colors text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
       isActive
-        ? 'bg-[#e0f2fe] text-[#0369a1] font-bold shadow-xs'
-        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100 font-medium'
+        ? 'bg-[#e0f2fe] text-[#0369a1] font-bold before:absolute before:left-0 before:top-2.5 before:bottom-2.5 before:w-[3px] before:rounded-full before:bg-[#0369a1]'
+        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100 active:bg-slate-200/70 font-medium'
     }`;
 
-  const renderContent = (isMobile = false) => (
+  return (
     <div data-expanded={(isMobile || isDesktopExpanded) ? "true" : "false"} className="group flex flex-col justify-between h-full min-h-0 w-full min-w-0 bg-white select-none">
       {/* Top Brand & Profiles */}
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
         {/* Brand Header matching the image */}
-        <div className={`flex items-center ${expanded ? "justify-between gap-2.5 px-3" : "justify-center px-1"} py-3 sm:py-4 mb-2 border-b border-slate-200 min-h-[64px]`}>
+        <div className={`flex items-center ${expanded ? "justify-between gap-2.5 px-3" : "justify-center px-1"} ${isMobile ? 'py-3.5 px-4' : 'py-3 sm:py-4'} mb-2 border-b border-slate-200 min-h-[64px]`}>
           <div className={`flex items-center ${expanded ? "gap-2.5" : "justify-center"} min-w-0`}>
             {appSettings?.logo ? (
               <img
@@ -115,7 +155,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <QuranEmblemLogo size="sm" />
             )}
             <div className={`flex flex-col min-w-0 ${expanded ? "" : "md:hidden"}`}>
-              <span className="text-[13.5px] font-bold text-slate-900 tracking-tight leading-tight truncate">
+              <span className={`text-[13.5px] font-bold text-slate-900 tracking-tight leading-tight ${isMobile ? 'line-clamp-2' : 'truncate'}`}>
                 {appSettings?.applicationName || "Event For Disability to Qur'an"}
               </span>
               <span className="text-[11px] text-slate-500 font-semibold flex items-center gap-1.5 mt-0.5">
@@ -142,9 +182,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {/* Mobile Close Button */}
           {isMobile && onCloseMobile && (
             <button
+              ref={mobileCloseRef}
+              type="button"
               onClick={onCloseMobile}
-              className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors shrink-0 cursor-pointer"
-              aria-label="Tutup Menu"
+              className="inline-flex items-center justify-center w-10 h-10 -mr-1 text-slate-500 hover:text-slate-800 hover:bg-slate-100 active:bg-slate-200 rounded-full transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+              aria-label="Tutup menu navigasi"
             >
               <Icon name="close" className="text-[20px]" />
             </button>
@@ -152,7 +194,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* Nav Items - Pure Text Only (No Icons) */}
-        <nav className="space-y-1 px-1.5 pb-3">
+        <nav className={`space-y-1 pb-3 ${isMobile ? 'px-3' : 'px-1.5'}`} aria-label="Menu">
           {/* Dashboard Utama */}
           {currentUser && (
             <button
@@ -175,7 +217,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           {/* KATALOG & PETA Group */}
           <div className="pt-3 pb-1">
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-3 group-data-[expanded=false]:hidden">
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-4 group-data-[expanded=false]:hidden">
               Katalog & Peta
             </span>
           </div>
@@ -207,7 +249,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           {/* KELOLA & MASTER Group */}
           <div className="pt-3 pb-1">
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-3 group-data-[expanded=false]:hidden">
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-4 group-data-[expanded=false]:hidden">
               Kelola & Master
             </span>
           </div>
@@ -325,7 +367,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {currentUser && onOpenChangePassword && (
             <button
               onClick={() => handleItemClick(onOpenChangePassword)}
-              className="w-full flex items-center px-4 py-2.5 rounded-xl text-[13px] font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-all text-left cursor-pointer"
+              className={navItemClass(false)}
             >
               <Icon name="lock" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Ganti Password</span>
             </button>
@@ -335,7 +377,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {currentUser?.role === 'superadmin' && onOpenLogs && (
             <button
               onClick={() => handleItemClick(onOpenLogs)}
-              className="w-full flex items-center px-4 py-2.5 rounded-xl text-[13px] font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-all text-left cursor-pointer"
+              className={navItemClass(false)}
             >
               <Icon name="activity" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Logs Sistem</span>
             </button>
@@ -354,6 +396,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
     </div>
   );
+  };
 
   return (
     <>
@@ -369,22 +412,43 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {renderContent(false)}
       </aside>
 
-      {/* Mobile Slide-over Drawer */}
-      {isMobileOpen && (
-        <div className="fixed inset-0 z-[60] md:hidden flex" role="presentation">
-          {/* Backdrop */}
-          <button
-            type="button"
-            className="fixed inset-0 bg-slate-950/50 backdrop-blur-[2px] transition-opacity animate-in fade-in duration-200"
-            onClick={onCloseMobile}
-            aria-label="Tutup menu navigasi"
-          />
-          {/* Drawer Box */}
-          <aside role="dialog" aria-modal="true" aria-label="Menu navigasi" className="relative z-10 h-screen h-dvh w-[min(18rem,88vw)] max-w-full bg-white border-r border-slate-200 flex flex-col justify-between shadow-2xl animate-in slide-in-from-left duration-200 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
-            {renderContent(true)}
-          </aside>
-        </div>
-      )}
+      {/* Mobile Slide-over Drawer: selalu ter-render supaya bisa beranimasi saat buka & tutup */}
+      <div
+        className={`fixed inset-0 z-[60] md:hidden transition-[visibility] duration-300 ${
+          isMobileOpen ? 'visible' : 'invisible pointer-events-none'
+        }`}
+        role="presentation"
+        aria-hidden={!isMobileOpen}
+        {...({ inert: !isMobileOpen } as Record<string, unknown>)}
+      >
+        {/* Backdrop */}
+        <button
+          type="button"
+          tabIndex={-1}
+          className={`absolute inset-0 bg-slate-950/50 backdrop-blur-[2px] motion-reduce:transition-none ${
+            dragX === 0 ? 'transition-opacity duration-300 ease-out' : ''
+          } ${isMobileOpen ? 'opacity-100' : 'opacity-0'}`}
+          style={dragX !== 0 ? { opacity: Math.max(0, 1 + dragX / 320) } : undefined}
+          onClick={onCloseMobile}
+          aria-label="Tutup menu navigasi"
+        />
+        {/* Drawer Box */}
+        <aside
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menu navigasi"
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          onTouchCancel={handleTouchEnd}
+          style={dragX !== 0 ? { transform: `translateX(${dragX}px)`, transition: 'none' } : undefined}
+          className={`absolute inset-y-0 left-0 h-dvh w-[min(20rem,86vw)] bg-white rounded-r-3xl flex flex-col overflow-hidden shadow-[8px_0_32px_-8px_rgba(15,23,42,0.35)] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] will-change-transform transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${
+            isMobileOpen ? 'translate-x-0' : '-translate-x-full'
+          }`}
+        >
+          {renderContent(true)}
+        </aside>
+      </div>
     </>
   );
 };
