@@ -544,6 +544,10 @@ CREATE TABLE IF NOT EXISTS `event_kehadiran` (
   KEY `idx_kehadiran_event` (`event_id_string`,`tanggal`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Link Pretest / Postest per kegiatan (token baru = link lama tidak berlaku, seperti link daftar hadir).
+CALL sp_add_column_if_missing('training_proposals', 'pretest_token', 'VARCHAR(80) NULL');
+CALL sp_add_column_if_missing('training_proposals', 'postest_token', 'VARCHAR(80) NULL');
+
 -- Pembatasan formulir Hubungi Kami per perangkat / IP (di-hash).
 CALL sp_add_column_if_missing('contact_messages', 'device_id', 'VARCHAR(64) NULL');
 CALL sp_add_column_if_missing('contact_messages', 'ip_hash', 'CHAR(64) NULL');

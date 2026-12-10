@@ -576,9 +576,9 @@ export default function App() {
     );
   }
 
-  // Halaman Test peserta (#test/pretest | #test/postest): validasi email -> pilih event -> kerjakan soal.
+  // Halaman Test peserta (#test/pretest/<token> | #test/postest/<token>): link unik per peserta -> pilih paket -> kerjakan soal.
   if (activeView === 'events' && testRoute) {
-    return <TestPage tipe={testRoute.tipe} appSettings={appSettings} />;
+    return <TestPage tipe={testRoute.tipe} token={testRoute.token} appSettings={appSettings} />;
   }
 
   // Halaman Absensi peserta (#hadir/<token>): isi email terdaftar -> kehadiran hari ini tercatat di daftar hadir.

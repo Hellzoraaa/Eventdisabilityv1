@@ -576,7 +576,7 @@ app.use('/api', (req, res, next) => {
     (pathname === '/events' && method === 'POST') || /\/events\/[^/]+\/(approve|reject)$/.test(pathname) ||
     /\/tpq\/[^/]+\/(approve|reject|publish)$/.test(pathname);
   if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) || pathname.startsWith('/logs') ||
-      pathname === '/public/visit' || pathname === '/public/track' || pathname === '/test/lookup' || pathname === '/evaluasi/lookup' || pathname.startsWith('/hadir/') || hasDedicatedAudit) {
+      pathname === '/public/visit' || pathname === '/public/track' || pathname === '/test/link/info' || pathname === '/test/link/lookup' || pathname === '/evaluasi/lookup' || pathname.startsWith('/hadir/') || hasDedicatedAudit) {
     return next();
   }
 
@@ -4632,7 +4632,7 @@ app.delete('/api/bank-soal/:id', async (req, res) => {
   } catch (e) { console.error('[BankSoal DELETE]', e); return res.status(500).json({ error: 'Gagal menghapus soal.' }); }
 });
 
-// ---- Test Pretest / Postest untuk peserta (publik, divalidasi lewat email yang terdaftar di event) ----
+// ---- Test Pretest / Postest untuk peserta (publik, divalidasi lewat link unik per peserta) ----
 // Kunci jawaban tidak pernah dikirim ke browser; penilaian dilakukan di server lalu disimpan ke
 // participants.nilai_pretest / nilai_postest (kolom yang sama dengan yang tampil di data peserta).
 const testHits = new Map<string, { n: number; reset: number }>();
@@ -4651,26 +4651,6 @@ const cleanTestEmail = (v: unknown): string => {
   const e = String(v ?? '').trim().toLowerCase();
   return e.length <= 255 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) ? e : '';
 };
-
-// Event yang diikuti email ini (tanpa duplikat, tanpa yang batal / event ditolak).
-async function getTestRegistrations(pool: any, email: string, tipe: 'pretest' | 'postest') {
-  const [rows] = await pool.query(
-    `SELECT p.event_id_string, p.nilai_pretest, p.nilai_postest, tp.nama_kegiatan, tp.nama_pretest, tp.nama_postest
-       FROM participants p
-       JOIN training_proposals tp ON tp.proposal_id_string = p.event_id_string
-      WHERE LOWER(TRIM(p.email)) = ? AND p.status_kehadiran <> 'batal' AND tp.status <> 'ditolak'
-      ORDER BY p.id DESC`, [email]);
-  const col = tipe === 'pretest' ? 'nilai_pretest' : 'nilai_postest';
-  const byEvent = new Map<string, { eventId: string; namaKegiatan: string; sudahMengerjakan: boolean; namaPaket: string | null }>();
-  for (const r of rows as any[]) {
-    const id = String(r.event_id_string);
-    const done = r[col] != null;
-    const cur = byEvent.get(id);
-    if (!cur) byEvent.set(id, { eventId: id, namaKegiatan: String(r.nama_kegiatan ?? ''), sudahMengerjakan: done, namaPaket: (tipe === 'pretest' ? r.nama_pretest : r.nama_postest) || null });
-    else if (done) cur.sudahMengerjakan = true;
-  }
-  return Array.from(byEvent.values());
-}
 
 // Soal diambil dari satu paket (harus sesuai jenis tes). Soal tanpa kunci jawaban dilewati.
 async function getTestQuestions(pool: any, paketId: string, tipe: 'pretest' | 'postest') {
@@ -4698,8 +4678,59 @@ async function getTestPackages(pool: any, tipe: 'pretest' | 'postest') {
 }
 const publicSoal = (r: any) => ({ id: r.soal_id_string, pertanyaan: r.pertanyaan, pilihan: jsonParse<string[]>(r.pilihan, []) });
 
-// 1) Validasi email -> daftar event yang diikuti
-app.post('/api/test/lookup', async (req, res) => {
+// ---- Link Pretest / Postest per event (seperti link daftar hadir) ----
+// Mitra / Super Admin membuat link per event dan per jenis test (#test/<pretest|postest>/<token>). Peserta membuka link lalu
+// memasukkan email yang terdaftar di event tersebut. "Buat link baru" mengganti token, sehingga link lama langsung tidak berlaku.
+async function ensureTestLinkColumns(pool: any) {
+  if (testLinkColumnsReady) return;
+  await ensureColumn(pool, 'training_proposals', 'pretest_token', 'varchar(80) NULL');
+  await ensureColumn(pool, 'training_proposals', 'postest_token', 'varchar(80) NULL');
+  testLinkColumnsReady = true;
+}
+let testLinkColumnsReady = false;
+const testTokenCol = (tipe: 'pretest' | 'postest') => (tipe === 'pretest' ? 'pretest_token' : 'postest_token');
+const newTestToken = () => crypto.randomBytes(24).toString('base64url'); // 32 karakter, tidak bisa ditebak
+const isTestToken = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{32}$/.test(v);
+const TEST_LINK_INVALID = 'Link tidak valid atau sudah diganti dengan link yang baru. Hubungi panitia untuk meminta link terbaru.';
+
+// Token -> event (hanya event yang disetujui). Null bila token salah atau sudah diganti.
+async function findEventByTestToken(pool: any, tipe: 'pretest' | 'postest', token: unknown) {
+  if (!isTestToken(token)) return null;
+  await ensureTestLinkColumns(pool);
+  const [rows] = await pool.query(
+    `SELECT proposal_id_string, nama_kegiatan, nama_pretest, nama_postest FROM training_proposals
+      WHERE ${testTokenCol(tipe)}=? AND status='disetujui' LIMIT 1`, [token]);
+  const r = (rows as any[])[0];
+  if (!r) return null;
+  return { eventId: String(r.proposal_id_string), namaKegiatan: String(r.nama_kegiatan ?? ''), namaPaket: ((tipe === 'pretest' ? r.nama_pretest : r.nama_postest) || null) as string | null };
+}
+
+// Peserta event ini dengan email tersebut (tanpa yang batal).
+async function findTestParticipant(pool: any, eventId: string, email: string, tipe: 'pretest' | 'postest') {
+  const [rows] = await pool.query(
+    `SELECT nama_lengkap, nilai_pretest, nilai_postest FROM participants
+      WHERE event_id_string=? AND LOWER(TRIM(email))=? AND status_kehadiran <> 'batal' ORDER BY id ASC`, [eventId, email]);
+  const list = rows as any[];
+  if (!list.length) return null;
+  const col = tipe === 'pretest' ? 'nilai_pretest' : 'nilai_postest';
+  return { nama: String(list[0].nama_lengkap ?? ''), sudahMengerjakan: list.some(r => r[col] != null) };
+}
+
+// 1) Cek link -> nama kegiatan
+app.post('/api/test/link/info', async (req, res) => {
+  try {
+    if (testRateLimited(req, res)) return;
+    const tipe = parseTestTipe(req.body?.tipe);
+    if (!tipe) return res.status(400).json({ error: 'Jenis test tidak valid.' });
+    const pool = await getPool();
+    const ev = await findEventByTestToken(pool, tipe, req.body?.token);
+    if (!ev) return res.status(404).json({ error: TEST_LINK_INVALID });
+    return res.json({ namaKegiatan: ev.namaKegiatan });
+  } catch (e) { console.error('[Test link info]', e); return res.status(500).json({ error: 'Gagal memuat link test. Coba lagi.' }); }
+});
+
+// 2) Validasi email peserta -> paket soal yang tersedia
+app.post('/api/test/link/lookup', async (req, res) => {
   try {
     if (testRateLimited(req, res)) return;
     const tipe = parseTestTipe(req.body?.tipe);
@@ -4707,59 +4738,115 @@ app.post('/api/test/lookup', async (req, res) => {
     if (!tipe) return res.status(400).json({ error: 'Jenis test tidak valid.' });
     if (!email) return res.status(400).json({ error: 'Masukkan alamat email yang valid.' });
     const pool = await getPool();
-    const events = await getTestRegistrations(pool, email, tipe);
-    const withPaket = await Promise.all(events.map(async ev => ({
-      eventId: ev.eventId, namaKegiatan: ev.namaKegiatan, sudahMengerjakan: ev.sudahMengerjakan,
-      namaPaket: ev.namaPaket, paket: await getTestPackagesForEvent(pool, tipe, ev.namaPaket),
-    })));
-    return res.json({ events: withPaket });
-  } catch (e) { console.error('[Test lookup]', e); return res.status(500).json({ error: 'Gagal memeriksa email. Coba lagi.' }); }
+    const ev = await findEventByTestToken(pool, tipe, req.body?.token);
+    if (!ev) return res.status(404).json({ error: TEST_LINK_INVALID });
+    const peserta = await findTestParticipant(pool, ev.eventId, email, tipe);
+    if (!peserta) return res.status(404).json({ error: 'Email ini tidak terdaftar pada kegiatan tersebut. Gunakan email yang sama saat mendaftar.' });
+    const paket = peserta.sudahMengerjakan ? [] : await getTestPackagesForEvent(pool, tipe, ev.namaPaket);
+    return res.json({ namaPeserta: peserta.nama, namaKegiatan: ev.namaKegiatan, namaPaket: ev.namaPaket, sudahMengerjakan: peserta.sudahMengerjakan, paket });
+  } catch (e) { console.error('[Test link lookup]', e); return res.status(500).json({ error: 'Gagal memeriksa email. Coba lagi.' }); }
 });
 
-// 2) Ambil soal untuk satu event (tanpa kunci jawaban)
-app.post('/api/test/start', async (req, res) => {
+// 3) Ambil soal (tanpa kunci jawaban)
+app.post('/api/test/link/start', async (req, res) => {
   try {
     if (testRateLimited(req, res)) return;
     const tipe = parseTestTipe(req.body?.tipe);
     const email = cleanTestEmail(req.body?.email);
-    const eventId = String(req.body?.eventId ?? '');
     const paketId = String(req.body?.paketId ?? '');
-    if (!tipe || !email || !eventId || !paketId) return res.status(400).json({ error: 'Data tidak lengkap.' });
+    if (!tipe || !email || !paketId) return res.status(400).json({ error: 'Data tidak lengkap.' });
     const pool = await getPool();
-    const ev = (await getTestRegistrations(pool, email, tipe)).find(x => x.eventId === eventId);
-    if (!ev) return res.status(403).json({ error: 'Email ini tidak terdaftar pada event tersebut.' });
-    if (ev.sudahMengerjakan) return res.status(409).json({ error: `Anda sudah mengerjakan ${tipe === 'pretest' ? 'pretest' : 'postest'} untuk event ini.` });
+    const ev = await findEventByTestToken(pool, tipe, req.body?.token);
+    if (!ev) return res.status(404).json({ error: TEST_LINK_INVALID });
+    const peserta = await findTestParticipant(pool, ev.eventId, email, tipe);
+    if (!peserta) return res.status(403).json({ error: 'Email ini tidak terdaftar pada kegiatan tersebut.' });
+    if (peserta.sudahMengerjakan) return res.status(409).json({ error: `Anda sudah mengerjakan ${tipe === 'pretest' ? 'pretest' : 'postest'} untuk event ini.` });
     if (!(await getTestPackagesForEvent(pool, tipe, ev.namaPaket)).some(p => p.id === paketId)) return res.status(403).json({ error: 'Paket ini tidak tersedia untuk event Anda.' });
     const soal = await getTestQuestions(pool, paketId, tipe);
-    if (!soal.length) return res.status(404).json({ error: `Soal untuk paket ini belum tersedia.` });
+    if (!soal.length) return res.status(404).json({ error: 'Soal untuk paket ini belum tersedia.' });
     return res.json({ namaKegiatan: ev.namaKegiatan, soal: soal.map(publicSoal) });
-  } catch (e) { console.error('[Test start]', e); return res.status(500).json({ error: 'Gagal memuat soal. Coba lagi.' }); }
+  } catch (e) { console.error('[Test link start]', e); return res.status(500).json({ error: 'Gagal memuat soal. Coba lagi.' }); }
 });
 
-// 3) Kirim jawaban -> dinilai di server, nilai disimpan ke data peserta (sekali per jenis test)
-app.post('/api/test/submit', async (req, res) => {
+// 4) Kirim jawaban -> dinilai di server, nilai disimpan ke data peserta (sekali per jenis test)
+app.post('/api/test/link/submit', async (req, res) => {
   try {
     if (testRateLimited(req, res)) return;
     const tipe = parseTestTipe(req.body?.tipe);
     const email = cleanTestEmail(req.body?.email);
-    const eventId = String(req.body?.eventId ?? '');
     const paketId = String(req.body?.paketId ?? '');
     const jawaban = req.body?.jawaban && typeof req.body.jawaban === 'object' ? req.body.jawaban as Record<string, unknown> : {};
-    if (!tipe || !email || !eventId || !paketId) return res.status(400).json({ error: 'Data tidak lengkap.' });
+    if (!tipe || !email || !paketId) return res.status(400).json({ error: 'Data tidak lengkap.' });
     const pool = await getPool();
-    const ev = (await getTestRegistrations(pool, email, tipe)).find(x => x.eventId === eventId);
-    if (!ev) return res.status(403).json({ error: 'Email ini tidak terdaftar pada event tersebut.' });
-    if (ev.sudahMengerjakan) return res.status(409).json({ error: 'Test ini sudah pernah dikerjakan.' });
+    const ev = await findEventByTestToken(pool, tipe, req.body?.token);
+    if (!ev) return res.status(404).json({ error: TEST_LINK_INVALID });
+    const peserta = await findTestParticipant(pool, ev.eventId, email, tipe);
+    if (!peserta) return res.status(403).json({ error: 'Email ini tidak terdaftar pada kegiatan tersebut.' });
+    if (peserta.sudahMengerjakan) return res.status(409).json({ error: 'Test ini sudah pernah dikerjakan.' });
     if (!(await getTestPackagesForEvent(pool, tipe, ev.namaPaket)).some(p => p.id === paketId)) return res.status(403).json({ error: 'Paket ini tidak tersedia untuk event Anda.' });
     const soal = await getTestQuestions(pool, paketId, tipe);
     if (!soal.length) return res.status(404).json({ error: 'Soal belum tersedia.' });
     const benar = soal.filter(r => String(jawaban[r.soal_id_string] ?? '').trim().toUpperCase() === String(r.jawaban_benar).trim().toUpperCase()).length;
     const nilai = Math.round((benar / soal.length) * 10000) / 100;
     const col = tipe === 'pretest' ? 'nilai_pretest' : 'nilai_postest';
-    const [result] = await pool.query(`UPDATE participants SET ${col}=? WHERE LOWER(TRIM(email))=? AND event_id_string=? AND ${col} IS NULL`, [nilai, email, eventId]);
+    const [result] = await pool.query(`UPDATE participants SET ${col}=? WHERE LOWER(TRIM(email))=? AND event_id_string=? AND ${col} IS NULL`, [nilai, email, ev.eventId]);
     if (!(result as any).affectedRows) return res.status(409).json({ error: 'Test ini sudah pernah dikerjakan.' });
     return res.json({ success: true, nilai, benar, total: soal.length });
-  } catch (e) { console.error('[Test submit]', e); return res.status(500).json({ error: 'Gagal mengirim jawaban. Coba lagi.' }); }
+  } catch (e) { console.error('[Test link submit]', e); return res.status(500).json({ error: 'Gagal mengirim jawaban. Coba lagi.' }); }
+});
+
+// -- Pengelolaan link: Mitra (event miliknya) dan Super Admin (semua event) --
+async function getManagedTestEvent(req: any, res: any, eventId: string) {
+  const user = await requireStaff(req, res);
+  if (!user) return null;
+  const pool = await getPool();
+  await ensureTestLinkColumns(pool);
+  const [rows] = await pool.query('SELECT proposal_id_string, nama_kegiatan, status, pretest_token, postest_token FROM training_proposals WHERE proposal_id_string=? LIMIT 1', [eventId]);
+  const ev = (rows as any[])[0];
+  if (!ev) { res.status(404).json({ error: 'Kegiatan tidak ditemukan.' }); return null; }
+  if (user.role !== 'superadmin') {
+    const [own] = await pool.query(
+      `SELECT 1 FROM training_proposals tp WHERE tp.proposal_id_string=? AND (tp.mitra_id_string=? OR tp.mitra_id=(SELECT u.id FROM users u WHERE u.user_id_string=? LIMIT 1)) LIMIT 1`,
+      [eventId, user.id, user.id]);
+    if (!Array.isArray(own) || !own.length) { res.status(403).json({ error: 'Anda hanya dapat mengelola link test untuk kegiatan milik sendiri.' }); return null; }
+  }
+  return { pool, ev, user };
+}
+
+// Daftar kegiatan (disetujui) yang boleh dikelola user yang login, beserta link test aktifnya.
+app.get('/api/test-links/events', async (req, res) => {
+  try {
+    const user = await requireStaff(req, res); if (!user) return;
+    const pool = await getPool();
+    await ensureTestLinkColumns(pool);
+    const params: any[] = [];
+    let where = "tp.status='disetujui'";
+    if (user.role !== 'superadmin') {
+      where += ' AND (tp.mitra_id_string=? OR tp.mitra_id=(SELECT u.id FROM users u WHERE u.user_id_string=? LIMIT 1))';
+      params.push(user.id, user.id);
+    }
+    const [rows] = await pool.query(
+      `SELECT tp.proposal_id_string, tp.nama_kegiatan, tp.pretest_token, tp.postest_token FROM training_proposals tp WHERE ${where} ORDER BY tp.id DESC`, params);
+    return res.json({ events: (rows as any[]).map(r => ({ id: r.proposal_id_string, namaKegiatan: r.nama_kegiatan, pretestToken: r.pretest_token || null, postestToken: r.postest_token || null })) });
+  } catch (e) { console.error('[Test links events]', e); return res.status(500).json({ error: 'Gagal memuat daftar kegiatan.' }); }
+});
+
+// Membuat (atau mengambil) link test kegiatan. { regenerate: true } mengganti token lama, link lama langsung mati.
+app.post('/api/events/:id/test-link', async (req, res) => {
+  try {
+    const ctx = await getManagedTestEvent(req, res, String(req.params.id)); if (!ctx) return;
+    const { pool, ev } = ctx;
+    if (ev.status !== 'disetujui') return res.status(400).json({ error: 'Link test hanya tersedia untuk kegiatan yang sudah disetujui.' });
+    const tipe = parseTestTipe(req.body?.tipe);
+    if (!tipe) return res.status(400).json({ error: 'Jenis test tidak valid.' });
+    const col = testTokenCol(tipe);
+    let token = ev[col] as string | null;
+    if (!token || req.body?.regenerate === true) {
+      token = newTestToken();
+      await pool.query(`UPDATE training_proposals SET ${col}=? WHERE proposal_id_string=?`, [token, ev.proposal_id_string]);
+    }
+    return res.json({ token });
+  } catch (e) { console.error('[Test link POST]', e); return res.status(500).json({ error: 'Gagal membuat link test.' }); }
 });
 
 // ---- Evaluasi kegiatan & narasumber ----
