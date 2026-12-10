@@ -576,7 +576,7 @@ app.use('/api', (req, res, next) => {
     (pathname === '/events' && method === 'POST') || /\/events\/[^/]+\/(approve|reject)$/.test(pathname) ||
     /\/tpq\/[^/]+\/(approve|reject|publish)$/.test(pathname);
   if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) || pathname.startsWith('/logs') ||
-      pathname === '/public/visit' || pathname === '/test/lookup' || pathname === '/evaluasi/lookup' || pathname.startsWith('/hadir/') || hasDedicatedAudit) {
+      pathname === '/public/visit' || pathname === '/public/track' || pathname === '/test/lookup' || pathname === '/evaluasi/lookup' || pathname.startsWith('/hadir/') || hasDedicatedAudit) {
     return next();
   }
 
@@ -2451,6 +2451,521 @@ app.get('/api/public/stats', async (_req, res) => {
   }
 });
 
+// ======================== REAL-TIME VISITOR TRACKING ========================
+// Pelacakan pengunjung anonim (tanpa login). Yang disimpan hanya UUID acak dari browser,
+// jenis perangkat/browser, dan halaman yang dibuka. IP dan identitas TIDAK disimpan.
+// Semua waktu disimpan sebagai DATETIME dalam WIB (Asia/Jakarta) agar pengelompokan
+// per tanggal/minggu/bulan/tahun konsisten dan tidak bergantung zona waktu server MySQL.
+const VISITOR_ONLINE_WINDOW_SEC = 90;      // online bila heartbeat terakhir <= 90 detik lalu
+const VISITOR_SESSION_IDLE_MIN = 30;       // sesi baru bila tidak ada aktivitas > 30 menit
+
+const wibDateTime = (offsetMs = 0): string =>
+  new Date(Date.now() + 7 * 3600 * 1000 + offsetMs).toISOString().slice(0, 19).replace('T', ' ');
+const wibToday = (): string => wibDateTime().slice(0, 10);
+
+let visitorTablesReady = false;
+async function ensureVisitorTables(pool: any) {
+  if (visitorTablesReady) return;
+  await pool.query(`CREATE TABLE IF NOT EXISTS visitors (
+    visitor_id varchar(64) NOT NULL,
+    first_seen_at datetime NOT NULL,
+    last_seen_at datetime NOT NULL,
+    last_heartbeat_at datetime NOT NULL,
+    current_path varchar(255) DEFAULT NULL,
+    device varchar(16) DEFAULT NULL,
+    browser varchar(24) DEFAULT NULL,
+    PRIMARY KEY (visitor_id),
+    KEY idx_v_first (first_seen_at),
+    KEY idx_v_hb (last_heartbeat_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS visitor_sessions (
+    id bigint unsigned NOT NULL AUTO_INCREMENT,
+    visitor_id varchar(64) NOT NULL,
+    started_at datetime NOT NULL,
+    last_activity_at datetime NOT NULL,
+    entry_path varchar(255) DEFAULT NULL,
+    page_views int unsigned NOT NULL DEFAULT 0,
+    is_new_visitor tinyint(1) NOT NULL DEFAULT 0,
+    PRIMARY KEY (id),
+    KEY idx_vs_visitor (visitor_id, last_activity_at),
+    KEY idx_vs_started (started_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS visitor_page_views (
+    id bigint unsigned NOT NULL AUTO_INCREMENT,
+    visitor_id varchar(64) NOT NULL,
+    session_id bigint unsigned DEFAULT NULL,
+    path varchar(255) NOT NULL,
+    viewed_at datetime NOT NULL,
+    PRIMARY KEY (id),
+    KEY idx_vpv_time (viewed_at, visitor_id),
+    KEY idx_vpv_visitor (visitor_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  visitorTablesReady = true;
+}
+
+const visitorDevice = (ua: string) =>
+  /ipad|tablet/i.test(ua) ? 'Tablet' : /mobi|android|iphone|ipod/i.test(ua) ? 'Mobile' : 'Desktop';
+const visitorBrowser = (ua: string) =>
+  /edg\//i.test(ua) ? 'Edge' : /opr\/|opera/i.test(ua) ? 'Opera' : /firefox|fxios/i.test(ua) ? 'Firefox'
+    : /chrome|crios/i.test(ua) ? 'Chrome' : /safari/i.test(ua) ? 'Safari' : 'Lainnya';
+
+// "/", "/#kegiatan/12" -> label halaman yang mudah dibaca Super Admin.
+const visitorPageLabel = (path: string): string => {
+  const p = path.toLowerCase();
+  if (p === '/' || p === '' || p.startsWith('/#') && p.length <= 2) return 'Beranda';
+  if (/#(event|kegiatan|undangan)/.test(p)) return 'Kegiatan';
+  if (/#(tpq|pembelajaran|pendidikan)/.test(p)) return 'Pembelajaran';
+  if (/#(materi|artikel|article)/.test(p) || p.includes('/materi') || p.includes('/artikel')) return 'Materi';
+  if (/#(test|evaluasi|hadir)/.test(p)) return 'Tes / Evaluasi / Kehadiran';
+  return 'Halaman Lain';
+};
+
+const requireSuperadmin = async (req: any, res: any): Promise<boolean> => {
+  const id = readSessionUserId(req);
+  const user = id ? await getUserById(id) : null;
+  if (!user) { res.status(401).json({ error: 'Silakan login terlebih dahulu.' }); return false; }
+  if (user.role !== 'superadmin') { res.status(403).json({ error: 'Hanya Super Admin yang dapat melihat statistik pengunjung.' }); return false; }
+  return true;
+};
+
+const countOnline = async (pool: any): Promise<number> => {
+  const cutoff = wibDateTime(-VISITOR_ONLINE_WINDOW_SEC * 1000);
+  const [rows] = await pool.query('SELECT COUNT(*) AS n FROM visitors WHERE last_heartbeat_at >= ?', [cutoff]);
+  return Number((rows as any[])[0]?.n ?? 0);
+};
+
+// Dipanggil browser: type 'pageview' saat membuka/berpindah halaman, 'heartbeat' tiap 30 detik.
+// Beberapa tab dari browser yang sama memakai visitorId yang sama sehingga hanya terhitung 1 pengunjung.
+app.post('/api/public/track', async (req, res) => {
+  try {
+    const visitorId = String(req.body?.visitorId ?? '').trim();
+    if (!/^[A-Za-z0-9-]{16,64}$/.test(visitorId)) return res.status(400).json({ error: 'visitorId tidak valid.' });
+    const type = req.body?.type === 'heartbeat' ? 'heartbeat' : 'pageview';
+    const ua = String(req.headers['user-agent'] ?? '');
+    if (!ua || BOT_USER_AGENT.test(ua)) return res.json({ ok: true, counted: false });
+    if (isIpLimited(`track:${req.ip || 'unknown'}`, 600)) return res.status(429).json({ error: 'Terlalu banyak permintaan.' });
+
+    const path = String(req.body?.path ?? '/').split('?')[0].slice(0, 255) || '/';
+    const pool = await getPool();
+    await ensureVisitorTables(pool);
+
+    const now = wibDateTime();
+    const idleCutoff = wibDateTime(-VISITOR_SESSION_IDLE_MIN * 60 * 1000);
+    const [ins]: any = await pool.query(
+      `INSERT IGNORE INTO visitors (visitor_id, first_seen_at, last_seen_at, last_heartbeat_at, current_path, device, browser)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [visitorId, now, now, now, path, visitorDevice(ua), visitorBrowser(ua)]
+    );
+    const isNewVisitor = Number(ins?.affectedRows) === 1;
+
+    // Kunci baris pengunjung agar dua tab yang terbuka bersamaan tidak membuat dua sesi.
+    const conn = await pool.getConnection();
+    let sessionId = 0;
+    let newSession = false;
+    try {
+      await conn.beginTransaction();
+      await conn.query('SELECT visitor_id FROM visitors WHERE visitor_id = ? FOR UPDATE', [visitorId]);
+      const [sess]: any = await conn.query(
+        'SELECT id FROM visitor_sessions WHERE visitor_id = ? AND last_activity_at >= ? ORDER BY id DESC LIMIT 1',
+        [visitorId, idleCutoff]
+      );
+      if (Array.isArray(sess) && sess.length > 0) {
+        sessionId = Number(sess[0].id);
+        await conn.query('UPDATE visitor_sessions SET last_activity_at = ? WHERE id = ?', [now, sessionId]);
+      } else {
+        const [created]: any = await conn.query(
+          'INSERT INTO visitor_sessions (visitor_id, started_at, last_activity_at, entry_path, is_new_visitor) VALUES (?, ?, ?, ?, ?)',
+          [visitorId, now, now, path, isNewVisitor ? 1 : 0]
+        );
+        sessionId = Number(created.insertId);
+        newSession = true;
+      }
+      if (type === 'pageview') {
+        await conn.query('INSERT INTO visitor_page_views (visitor_id, session_id, path, viewed_at) VALUES (?, ?, ?, ?)', [visitorId, sessionId, path, now]);
+        await conn.query('UPDATE visitor_sessions SET page_views = page_views + 1 WHERE id = ?', [sessionId]);
+      }
+      await conn.query(
+        'UPDATE visitors SET last_seen_at = ?, last_heartbeat_at = ?, current_path = ?, device = ?, browser = ? WHERE visitor_id = ?',
+        [now, now, path, visitorDevice(ua), visitorBrowser(ua), visitorId]
+      );
+      await conn.commit();
+    } catch (txErr) {
+      await conn.rollback();
+      throw txErr;
+    } finally {
+      conn.release();
+    }
+
+    // Untuk notifikasi anonim di homepage: sesi terbaru milik pengunjung LAIN (hanya angka, tanpa identitas).
+    const [latest]: any = await pool.query(
+      'SELECT COALESCE(MAX(id), 0) AS id FROM visitor_sessions WHERE visitor_id <> ?', [visitorId]
+    );
+    res.set('Cache-Control', 'no-store');
+    return res.json({
+      ok: true,
+      counted: true,
+      newSession,
+      online: await countOnline(pool),
+      latestOtherSessionId: Number(latest?.[0]?.id ?? 0),
+      heartbeatSeconds: 30,
+    });
+  } catch (error) {
+    console.error('[Visitor Track] error:', error);
+    return res.status(500).json({ error: 'Gagal mencatat aktivitas pengunjung.' });
+  }
+});
+
+// Jumlah pengunjung online (publik, hanya angka).
+app.get('/api/public/online', async (_req, res) => {
+  try {
+    const pool = await getPool();
+    await ensureVisitorTables(pool);
+    res.set('Cache-Control', 'no-store');
+    return res.json({ online: await countOnline(pool) });
+  } catch (error) {
+    console.error('[Public Online] error:', error);
+    return res.status(500).json({ error: 'Gagal mengambil jumlah pengunjung online.' });
+  }
+});
+
+// Detail aktivitas langsung: HANYA Super Admin. Kode pengunjung dipendekkan & anonim.
+app.get('/api/admin/visitors/live', async (req, res) => {
+  try {
+    if (!(await requireSuperadmin(req, res))) return;
+    const pool = await getPool();
+    await ensureVisitorTables(pool);
+    const cutoff = wibDateTime(-VISITOR_ONLINE_WINDOW_SEC * 1000);
+    const [online]: any = await pool.query(
+      `SELECT v.visitor_id, v.current_path, v.device, v.browser, v.last_heartbeat_at,
+              s.started_at AS session_started_at, s.last_activity_at AS session_last_activity_at
+       FROM visitors v
+       LEFT JOIN visitor_sessions s ON s.id = (SELECT MAX(s2.id) FROM visitor_sessions s2 WHERE s2.visitor_id = v.visitor_id)
+       WHERE v.last_heartbeat_at >= ? ORDER BY v.last_heartbeat_at DESC LIMIT 100`, [cutoff]);
+    const [recent]: any = await pool.query(
+      `SELECT s.id, s.visitor_id, s.started_at, s.entry_path, s.is_new_visitor, v.device, v.browser
+       FROM visitor_sessions s LEFT JOIN visitors v ON v.visitor_id = s.visitor_id
+       ORDER BY s.id DESC LIMIT 15`);
+    const code = (id: string) => `#${String(id).replace(/-/g, '').slice(0, 6).toUpperCase()}`;
+    // Kolom DATETIME tersimpan sebagai waktu WIB. Driver mengembalikannya sebagai objek Date (zona waktu proses Node),
+    // sehingga dibaca ulang dengan getter lokal agar menjadi teks 'YYYY-MM-DD HH:mm:ss' yang sama persis dengan di database,
+    // tidak bergeser oleh konversi UTC saat di-serialisasi ke JSON.
+    const wibText = (v: any): string | null => {
+      if (v == null) return null;
+      if (v instanceof Date) {
+        if (Number.isNaN(v.getTime())) return null;
+        return `${v.getFullYear()}-${pad2(v.getMonth() + 1)}-${pad2(v.getDate())} ${pad2(v.getHours())}:${pad2(v.getMinutes())}:${pad2(v.getSeconds())}`;
+      }
+      return String(v).replace('T', ' ').slice(0, 19);
+    };
+    const toMs = (v: any): number | null => {
+      if (v == null) return null;
+      const t = v instanceof Date ? v.getTime() : Date.parse(String(v).replace(' ', 'T'));
+      return Number.isNaN(t) ? null : t;
+    };
+    res.set('Cache-Control', 'no-store');
+    return res.json({
+      onlineCount: await countOnline(pool),
+      serverTimeWib: wibDateTime(),
+      online: (online as any[]).map((r) => ({
+        vid: r.visitor_id, code: code(r.visitor_id), path: r.current_path, page: visitorPageLabel(r.current_path || '/'),
+        device: r.device, browser: r.browser,
+        // Lama berada di website pada sesi berjalan (detik).
+        durationSec: (() => {
+          const a = toMs(r.session_started_at); const b = Math.max(toMs(r.last_heartbeat_at) ?? 0, toMs(r.session_last_activity_at) ?? 0);
+          return a != null && b > 0 ? Math.max(0, Math.round((b - a) / 1000)) : 0;
+        })(),
+        // sessionStarted = waktu mulai sesi (Waktu Online, tetap selama sesi berjalan); lastHeartbeat = Terakhir Aktif.
+        lastHeartbeat: wibText(r.last_heartbeat_at), sessionStarted: wibText(r.session_started_at),
+      })),
+      recent: (recent as any[]).map((r) => ({
+        id: Number(r.id), vid: r.visitor_id, code: code(r.visitor_id), startedAt: wibText(r.started_at), page: visitorPageLabel(r.entry_path || '/'),
+        isNewVisitor: !!r.is_new_visitor, device: r.device, browser: r.browser,
+      })),
+    });
+  } catch (error) {
+    console.error('[Admin Visitors Live] error:', error);
+    return res.status(500).json({ error: 'Gagal mengambil aktivitas pengunjung.' });
+  }
+});
+
+// Detail aktivitas satu perangkat/pengunjung: HANYA Super Admin.
+app.get('/api/admin/visitors/detail', async (req, res) => {
+  try {
+    if (!(await requireSuperadmin(req, res))) return;
+    const vid = String(req.query.vid ?? '').trim();
+    if (!/^[A-Za-z0-9-]{16,64}$/.test(vid)) return res.status(400).json({ error: 'Pengunjung tidak valid.' });
+    const pool = await getPool();
+    await ensureVisitorTables(pool);
+
+    const [vrows]: any = await pool.query('SELECT * FROM visitors WHERE visitor_id = ? LIMIT 1', [vid]);
+    const v = (vrows as any[])[0];
+    if (!v) return res.status(404).json({ error: 'Data pengunjung tidak ditemukan.' });
+
+    const toMs = (x: any): number | null => {
+      if (x == null) return null;
+      const t = x instanceof Date ? x.getTime() : Date.parse(String(x).replace(' ', 'T'));
+      return Number.isNaN(t) ? null : t;
+    };
+    const wibText = (x: any): string | null => {
+      if (x == null) return null;
+      if (x instanceof Date) {
+        if (Number.isNaN(x.getTime())) return null;
+        return `${x.getFullYear()}-${pad2(x.getMonth() + 1)}-${pad2(x.getDate())} ${pad2(x.getHours())}:${pad2(x.getMinutes())}:${pad2(x.getSeconds())}`;
+      }
+      return String(x).replace('T', ' ').slice(0, 19);
+    };
+    const secBetween = (a: number | null, b: number | null) => (a != null && b != null ? Math.max(0, Math.round((b - a) / 1000)) : 0);
+
+    const [sessionRows]: any = await pool.query(
+      `SELECT id, started_at, last_activity_at, entry_path, page_views
+       FROM visitor_sessions WHERE visitor_id = ? ORDER BY id DESC LIMIT 20`, [vid]);
+    const sessionIds = (sessionRows as any[]).map((r) => r.id);
+    let viewRows: any[] = [];
+    if (sessionIds.length) {
+      const [vr]: any = await pool.query(
+        'SELECT session_id, path, viewed_at FROM visitor_page_views WHERE session_id IN (?) ORDER BY viewed_at ASC, id ASC', [sessionIds]);
+      viewRows = vr as any[];
+    }
+    const [totRows]: any = await pool.query(
+      `SELECT COUNT(*) AS sessions, COALESCE(SUM(TIMESTAMPDIFF(SECOND, started_at, last_activity_at)), 0) AS secs,
+              COALESCE(SUM(page_views), 0) AS views
+       FROM visitor_sessions WHERE visitor_id = ?`, [vid]);
+    const tot = (totRows as any[])[0] ?? {};
+
+    const pageAgg = new Map<string, { page: string; views: number; seconds: number }>();
+    const sessions = (sessionRows as any[]).map((sr) => {
+      const startMs = toMs(sr.started_at);
+      const endMs = toMs(sr.last_activity_at);
+      const own = viewRows.filter((x) => x.session_id === sr.id);
+      const pages = own.map((pv, i) => {
+        const t = toMs(pv.viewed_at);
+        const next = own[i + 1] ? toMs(own[i + 1].viewed_at) : endMs;
+        const seconds = secBetween(t, next);
+        const label = visitorPageLabel(pv.path || '/');
+        const agg = pageAgg.get(label) ?? { page: label, views: 0, seconds: 0 };
+        agg.views += 1; agg.seconds += seconds; pageAgg.set(label, agg);
+        return { page: label, path: pv.path, viewedAt: wibText(pv.viewed_at), seconds };
+      });
+      return {
+        id: Number(sr.id), startedAt: wibText(sr.started_at), lastActivityAt: wibText(sr.last_activity_at),
+        durationSec: secBetween(startMs, endMs), entryPage: visitorPageLabel(sr.entry_path || '/'),
+        pageViews: Number(sr.page_views ?? 0), pages,
+      };
+    });
+
+    const hbText = wibText(v.last_heartbeat_at);
+    res.set('Cache-Control', 'no-store');
+    return res.json({
+      code: `#${String(vid).replace(/-/g, '').slice(0, 6).toUpperCase()}`,
+      device: v.device, browser: v.browser,
+      isOnline: !!hbText && hbText >= wibDateTime(-VISITOR_ONLINE_WINDOW_SEC * 1000),
+      currentPage: visitorPageLabel(v.current_path || '/'), currentPath: v.current_path,
+      firstSeenAt: wibText(v.first_seen_at), lastSeenAt: wibText(v.last_seen_at), lastHeartbeatAt: hbText,
+      serverTimeWib: wibDateTime(),
+      totals: { sessions: Number(tot.sessions ?? 0), pageViews: Number(tot.views ?? 0), durationSec: Number(tot.secs ?? 0) },
+      pageSummary: Array.from(pageAgg.values()).sort((a, b) => b.seconds - a.seconds || b.views - a.views),
+      sessions,
+    });
+  } catch (error) {
+    console.error('[Admin Visitors Detail] error:', error);
+    return res.status(500).json({ error: 'Gagal mengambil detail aktivitas pengunjung.' });
+  }
+});
+
+const MONTH_NAMES_ID = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+const pad2 = (n: number) => String(n).padStart(2, '0');
+const ymd = (d: Date) => `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+const parseYmd = (s: string): Date | null => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || '');
+  if (!m) return null;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return ymd(d) === s ? d : null;
+};
+const addDaysUtc = (d: Date, n: number) => new Date(d.getTime() + n * 86400000);
+const fmtIdDate = (s: string) => { const d = parseYmd(s)!; return `${d.getUTCDate()} ${MONTH_NAMES_ID[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
+
+// Mengubah pilihan filter menjadi rentang tanggal (WIB) + cara pengelompokan grafik.
+function resolveVisitorRange(q: any): { start: string; end: string; granularity: 'hour' | 'day' | 'month'; label: string } | { error: string } {
+  const mode = String(q.mode || 'day');
+  if (mode === 'day') {
+    const d = parseYmd(String(q.date || wibToday()));
+    if (!d) return { error: 'Tanggal tidak valid.' };
+    return { start: ymd(d), end: ymd(d), granularity: 'hour', label: fmtIdDate(ymd(d)) };
+  }
+  if (mode === 'week') {
+    // Format <input type="week">: 2026-W50 (ISO: Senin–Minggu). Boleh juga tanggal biasa.
+    const w = /^(\d{4})-W(\d{2})$/.exec(String(q.week || ''));
+    let monday: Date;
+    if (w) {
+      const jan4 = new Date(Date.UTC(+w[1], 0, 4));
+      const week1Monday = addDaysUtc(jan4, -((jan4.getUTCDay() + 6) % 7));
+      monday = addDaysUtc(week1Monday, (+w[2] - 1) * 7);
+    } else {
+      const d = parseYmd(String(q.date || wibToday()));
+      if (!d) return { error: 'Minggu tidak valid.' };
+      monday = addDaysUtc(d, -((d.getUTCDay() + 6) % 7));
+    }
+    const sunday = addDaysUtc(monday, 6);
+    return { start: ymd(monday), end: ymd(sunday), granularity: 'day', label: `Minggu ${fmtIdDate(ymd(monday))} – ${fmtIdDate(ymd(sunday))}` };
+  }
+  if (mode === 'month') {
+    const m = /^(\d{4})-(\d{2})$/.exec(String(q.month || wibToday().slice(0, 7)));
+    if (!m || +m[2] < 1 || +m[2] > 12) return { error: 'Bulan tidak valid.' };
+    const first = new Date(Date.UTC(+m[1], +m[2] - 1, 1));
+    const last = new Date(Date.UTC(+m[1], +m[2], 0));
+    return { start: ymd(first), end: ymd(last), granularity: 'day', label: `${MONTH_NAMES_ID[+m[2] - 1]} ${m[1]}` };
+  }
+  if (mode === 'year') {
+    const y = Number(q.year || wibToday().slice(0, 4));
+    if (!Number.isInteger(y) || y < 2000 || y > 2100) return { error: 'Tahun tidak valid.' };
+    return { start: `${y}-01-01`, end: `${y}-12-31`, granularity: 'month', label: `Tahun ${y}` };
+  }
+  if (mode === 'range') {
+    const s = parseYmd(String(q.start || '')); const e = parseYmd(String(q.end || ''));
+    if (!s || !e) return { error: 'Tanggal awal dan tanggal akhir wajib diisi.' };
+    if (e < s) return { error: 'Tanggal akhir tidak boleh lebih awal dari tanggal awal.' };
+    if ((e.getTime() - s.getTime()) / 86400000 > 731) return { error: 'Rentang tanggal maksimal 2 tahun.' };
+    const span = (e.getTime() - s.getTime()) / 86400000;
+    return { start: ymd(s), end: ymd(e), granularity: span > 92 ? 'month' : 'day', label: `${fmtIdDate(ymd(s))} – ${fmtIdDate(ymd(e))}` };
+  }
+  return { error: 'Mode filter tidak dikenal.' };
+}
+
+type VisitorRange = { start: string; end: string; granularity: 'hour' | 'day' | 'month'; label: string };
+// Menghitung statistik pengunjung satu periode (dipakai halaman statistik dan unduhan PDF).
+async function computeVisitorStats(pool: any, range: VisitorRange) {
+  await ensureVisitorTables(pool);
+  const from = `${range.start} 00:00:00`;
+  const to = `${ymd(addDaysUtc(parseYmd(range.end)!, 1))} 00:00:00`; // batas atas eksklusif
+
+  const [[pv]]: any = await pool.query(
+    'SELECT COUNT(*) AS views, COUNT(DISTINCT visitor_id) AS visitors FROM visitor_page_views WHERE viewed_at >= ? AND viewed_at < ?', [from, to]);
+  const [[nv]]: any = await pool.query(
+    'SELECT COUNT(*) AS n FROM visitors WHERE first_seen_at >= ? AND first_seen_at < ?', [from, to]);
+  const [[ss]]: any = await pool.query(
+    'SELECT COUNT(*) AS n FROM visitor_sessions WHERE started_at >= ? AND started_at < ?', [from, to]);
+
+  const totalVisitors = Number(pv?.visitors ?? 0);
+  const newVisitors = Math.min(Number(nv?.n ?? 0), totalVisitors);
+
+  const bucketExpr = range.granularity === 'hour' ? 'HOUR(viewed_at)'
+    : range.granularity === 'month' ? "DATE_FORMAT(viewed_at, '%Y-%m')" : "DATE_FORMAT(viewed_at, '%Y-%m-%d')";
+  const [bucketRows]: any = await pool.query(
+    `SELECT ${bucketExpr} AS b, COUNT(*) AS views, COUNT(DISTINCT visitor_id) AS visitors
+     FROM visitor_page_views WHERE viewed_at >= ? AND viewed_at < ? GROUP BY b`, [from, to]);
+  const byBucket = new Map<string, { views: number; visitors: number }>();
+  for (const r of bucketRows as any[]) byBucket.set(String(r.b), { views: Number(r.views), visitors: Number(r.visitors) });
+
+  // Isi bucket kosong agar grafik berisi seluruh jam / hari / bulan pada periode.
+  const series: { key: string; label: string; views: number; visitors: number }[] = [];
+  if (range.granularity === 'hour') {
+    for (let h = 0; h < 24; h++) series.push({ key: String(h), label: `${pad2(h)}:00`, ...(byBucket.get(String(h)) ?? { views: 0, visitors: 0 }) });
+  } else if (range.granularity === 'month') {
+    let cur = new Date(Date.UTC(+range.start.slice(0, 4), +range.start.slice(5, 7) - 1, 1));
+    const endD = parseYmd(range.end)!;
+    while (cur <= endD) {
+      const key = `${cur.getUTCFullYear()}-${pad2(cur.getUTCMonth() + 1)}`;
+      series.push({ key, label: `${MONTH_NAMES_ID[cur.getUTCMonth()].slice(0, 3)} ${String(cur.getUTCFullYear()).slice(2)}`, ...(byBucket.get(key) ?? { views: 0, visitors: 0 }) });
+      cur = new Date(Date.UTC(cur.getUTCFullYear(), cur.getUTCMonth() + 1, 1));
+    }
+  } else {
+    const DOW = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+    for (let d = parseYmd(range.start)!; d <= parseYmd(range.end)!; d = addDaysUtc(d, 1)) {
+      const key = ymd(d);
+      series.push({ key, label: `${d.getUTCDate()}/${d.getUTCMonth() + 1}`, ...(byBucket.get(key) ?? { views: 0, visitors: 0 }), dow: DOW[d.getUTCDay()] } as any);
+    }
+  }
+
+  const [topRows]: any = await pool.query(
+    `SELECT path, COUNT(*) AS views, COUNT(DISTINCT visitor_id) AS visitors FROM visitor_page_views
+     WHERE viewed_at >= ? AND viewed_at < ? GROUP BY path ORDER BY views DESC LIMIT 10`, [from, to]);
+  const [devRows]: any = await pool.query(
+    `SELECT COALESCE(v.device, 'Desktop') AS device, COUNT(DISTINCT p.visitor_id) AS n
+     FROM visitor_page_views p LEFT JOIN visitors v ON v.visitor_id = p.visitor_id
+     WHERE p.viewed_at >= ? AND p.viewed_at < ? GROUP BY device`, [from, to]);
+
+  return {
+    range: { start: range.start, end: range.end, granularity: range.granularity, label: range.label, timezone: 'Asia/Jakarta' },
+    cards: {
+      online: await countOnline(pool),
+      totalVisitors,
+      newVisitors,
+      returningVisitors: Math.max(totalVisitors - newVisitors, 0),
+      pageViews: Number(pv?.views ?? 0),
+      sessions: Number(ss?.n ?? 0),
+    },
+    series,
+    topPages: (topRows as any[]).map((r) => ({ path: r.path, page: visitorPageLabel(r.path), views: Number(r.views), visitors: Number(r.visitors) })),
+    devices: (devRows as any[]).map((r) => ({ device: r.device, visitors: Number(r.n) })),
+    generatedAtWib: wibDateTime(),
+  };
+}
+
+app.get('/api/admin/visitors/stats', async (req, res) => {
+  try {
+    if (!(await requireSuperadmin(req, res))) return;
+    const range = resolveVisitorRange(req.query);
+    if ('error' in range) return res.status(400).json({ error: range.error });
+    const pool = await getPool();
+    const stats = await computeVisitorStats(pool, range);
+    res.set('Cache-Control', 'no-store');
+    return res.json(stats);
+  } catch (error) {
+    console.error('[Admin Visitors Stats] error:', error);
+    return res.status(500).json({ error: 'Gagal mengambil statistik pengunjung.' });
+  }
+});
+
+// Data lengkap untuk unduhan PDF: statistik periode + daftar pengunjung pada periode tersebut. HANYA Super Admin.
+const VISITOR_REPORT_MAX_ROWS = 500;
+app.get('/api/admin/visitors/report', async (req, res) => {
+  try {
+    if (!(await requireSuperadmin(req, res))) return;
+    const range = resolveVisitorRange(req.query);
+    if ('error' in range) return res.status(400).json({ error: range.error });
+    const pool = await getPool();
+    const stats = await computeVisitorStats(pool, range);
+    const from = `${range.start} 00:00:00`;
+    const to = `${ymd(addDaysUtc(parseYmd(range.end)!, 1))} 00:00:00`;
+
+    const [rows]: any = await pool.query(
+      `SELECT p.visitor_id, COUNT(*) AS views, MIN(p.viewed_at) AS first_at, MAX(p.viewed_at) AS last_at,
+              v.device, v.browser, v.first_seen_at,
+              (SELECT COUNT(*) FROM visitor_sessions s WHERE s.visitor_id = p.visitor_id AND s.started_at >= ? AND s.started_at < ?) AS sessions,
+              (SELECT COALESCE(SUM(TIMESTAMPDIFF(SECOND, s.started_at, s.last_activity_at)), 0) FROM visitor_sessions s
+                WHERE s.visitor_id = p.visitor_id AND s.started_at >= ? AND s.started_at < ?) AS secs
+       FROM visitor_page_views p LEFT JOIN visitors v ON v.visitor_id = p.visitor_id
+       WHERE p.viewed_at >= ? AND p.viewed_at < ?
+       GROUP BY p.visitor_id, v.device, v.browser, v.first_seen_at
+       ORDER BY views DESC, last_at DESC LIMIT ?`,
+      [from, to, from, to, from, to, VISITOR_REPORT_MAX_ROWS]);
+
+    const wibText = (x: any): string | null => {
+      if (x == null) return null;
+      if (x instanceof Date) {
+        if (Number.isNaN(x.getTime())) return null;
+        return `${x.getFullYear()}-${pad2(x.getMonth() + 1)}-${pad2(x.getDate())} ${pad2(x.getHours())}:${pad2(x.getMinutes())}:${pad2(x.getSeconds())}`;
+      }
+      return String(x).replace('T', ' ').slice(0, 19);
+    };
+    const visitors = (rows as any[]).map((r) => {
+      const firstSeen = wibText(r.first_seen_at);
+      return {
+        code: `#${String(r.visitor_id).replace(/-/g, '').slice(0, 6).toUpperCase()}`,
+        device: r.device ?? 'Desktop', browser: r.browser ?? '-',
+        isNew: !!firstSeen && firstSeen >= from && firstSeen < to,
+        sessions: Number(r.sessions ?? 0), pageViews: Number(r.views ?? 0), durationSec: Number(r.secs ?? 0),
+        firstActivityAt: wibText(r.first_at), lastActivityAt: wibText(r.last_at),
+      };
+    });
+    res.set('Cache-Control', 'no-store');
+    return res.json({ ...stats, visitors, visitorsTotal: stats.cards.totalVisitors, visitorsShown: visitors.length });
+  } catch (error) {
+    console.error('[Admin Visitors Report] error:', error);
+    return res.status(500).json({ error: 'Gagal menyiapkan data laporan pengunjung.' });
+  }
+});
+
 app.get('/api/participants', async (req, res) => {
   try {
     const pool = await getPool();
@@ -3261,7 +3776,7 @@ async function requireStaff(req: any, res: any) {
 async function requireSuperadminOnly(req: any, res: any) {
   const user = await requireStaff(req, res);
   if (!user) return null;
-  if (user.role !== 'superadmin') { res.status(403).json({ error: 'Bank soal hanya dapat dikelola Super Admin.' }); return null; }
+  if (user.role !== 'superadmin') { res.status(403).json({ error: 'Fitur ini hanya dapat dikelola Super Admin.' }); return null; }
   return user;
 }
 
@@ -4614,7 +5129,7 @@ app.post('/api/hadir/:token', async (req, res) => {
   } catch (e) { console.error('[Hadir POST]', e); return res.status(500).json({ error: 'Gagal mencatat kehadiran. Coba lagi.' }); }
 });
 
-// ---- Kosakata Isyarat Keislaman (publik dibaca, staff mengelola) ----
+// ---- Kosakata Isyarat Keislaman (publik dibaca, hanya Super Admin yang mengelola) ----
 app.get('/api/kosakata-isyarat', async (_req, res) => {
   try {
     const pool = await getPool();
@@ -4645,7 +5160,7 @@ function parseKosakataBody(b: any): { error?: string; value?: { kata: string; ka
 
 app.post('/api/kosakata-isyarat', async (req, res) => {
   try {
-    const user = await requireStaff(req, res); if (!user) return;
+    const user = await requireSuperadminOnly(req, res); if (!user) return;
     const parsed = parseKosakataBody(req.body);
     if (parsed.error || !parsed.value) return res.status(400).json({ error: parsed.error });
     const v = parsed.value;
@@ -4693,7 +5208,7 @@ app.put('/api/kosakata-isyarat/reorder', async (req, res) => {
 
 app.put('/api/kosakata-isyarat/:id', async (req, res) => {
   try {
-    const user = await requireStaff(req, res); if (!user) return;
+    const user = await requireSuperadminOnly(req, res); if (!user) return;
     const parsed = parseKosakataBody(req.body);
     if (parsed.error || !parsed.value) return res.status(400).json({ error: parsed.error });
     const v = parsed.value;
@@ -4709,7 +5224,7 @@ app.put('/api/kosakata-isyarat/:id', async (req, res) => {
 
 app.delete('/api/kosakata-isyarat/:id', async (req, res) => {
   try {
-    const user = await requireStaff(req, res); if (!user) return;
+    const user = await requireSuperadminOnly(req, res); if (!user) return;
     const pool = await getPool();
     await pool.query('DELETE FROM kosakata_isyarat WHERE kata_id_string=?', [String(req.params.id)]);
     return res.json({ success: true });
@@ -4749,6 +5264,7 @@ async function startServer() {
       await ensurePasswordResetTable();
       await ensureRevisionSchema();
       await ensureSiteVisitsTable(await getPool());
+      await ensureVisitorTables(await getPool());
       await ensureContactTables();
       console.log('[MySQL] Database siap dan tersinkronisasi.');
     } catch (err) {

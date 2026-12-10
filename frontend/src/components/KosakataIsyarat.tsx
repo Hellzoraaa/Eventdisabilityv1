@@ -8,7 +8,7 @@ interface Kata { id: string; kata: string; kategori: string; deskripsi: string; 
 const KATEGORI = ['Ibadah', 'Al-Qur’an', 'Akhlak', 'Aqidah', 'Doa Harian', 'Lainnya'];
 
 export const KosakataIsyarat: React.FC<{ currentUser?: User | null }> = ({ currentUser }) => {
-  const canManage = currentUser?.role === 'superadmin' || currentUser?.role === 'mitra';
+  const canManage = currentUser?.role === 'superadmin'; // pengelolaan kosakata khusus Super Admin
   const [items, setItems] = useState<Kata[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');

@@ -415,6 +415,45 @@ CREATE TABLE IF NOT EXISTS `site_visits` (
   KEY `idx_sv_created` (`created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- TABEL REAL-TIME VISITOR TRACKING (Laporan & Statistik Sistem > Statistik Pengunjung Website)
+-- Semua kolom waktu disimpan dalam WIB (Asia/Jakarta). Tabel juga dibuat otomatis oleh backend saat start.
+CREATE TABLE IF NOT EXISTS `visitors` (
+  `visitor_id`        varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `first_seen_at`     datetime NOT NULL,
+  `last_seen_at`      datetime NOT NULL,
+  `last_heartbeat_at` datetime NOT NULL,
+  `current_path`      varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `device`            varchar(16)  COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `browser`           varchar(24)  COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  PRIMARY KEY (`visitor_id`),
+  KEY `idx_v_first` (`first_seen_at`),
+  KEY `idx_v_hb` (`last_heartbeat_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `visitor_sessions` (
+  `id`               bigint unsigned NOT NULL AUTO_INCREMENT,
+  `visitor_id`       varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `started_at`       datetime NOT NULL,
+  `last_activity_at` datetime NOT NULL,
+  `entry_path`       varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `page_views`       int unsigned NOT NULL DEFAULT 0,
+  `is_new_visitor`   tinyint(1) NOT NULL DEFAULT 0,
+  PRIMARY KEY (`id`),
+  KEY `idx_vs_visitor` (`visitor_id`, `last_activity_at`),
+  KEY `idx_vs_started` (`started_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `visitor_page_views` (
+  `id`         bigint unsigned NOT NULL AUTO_INCREMENT,
+  `visitor_id` varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `session_id` bigint unsigned DEFAULT NULL,
+  `path`       varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `viewed_at`  datetime NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_vpv_time` (`viewed_at`, `visitor_id`),
+  KEY `idx_vpv_visitor` (`visitor_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- ==========================================================================
 -- 4. VERIFIKASI (jumlah baris tiap tabel)
 -- ==========================================================================

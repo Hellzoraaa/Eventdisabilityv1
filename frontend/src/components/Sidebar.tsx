@@ -315,13 +315,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           )}
 
-          {/* Kosaisyarat Keislaman */}
-          <button
-            onClick={() => handleItemClick(() => onNavigate('kosakata'))}
-            className={navItemClass(isItemActive('kosakata'))}
-          >
-            <Icon name="book" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Kosaisyarat Keislaman</span>
-          </button>
+          {/* Kosaisyarat Keislaman (khusus Super Admin) */}
+          {currentUser?.role === 'superadmin' && (
+            <button
+              onClick={() => handleItemClick(() => onNavigate('kosakata'))}
+              className={navItemClass(isItemActive('kosakata'))}
+            >
+              <Icon name="book" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Kosaisyarat Keislaman</span>
+            </button>
+          )}
 
           {/* Data Peserta (Super Admin: semua peserta; Mitra: hanya peserta event/program miliknya) */}
           {currentUser && (currentUser.role === 'superadmin' || currentUser.role === 'mitra') && (
@@ -353,13 +355,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           )}
 
-          {/* Laporan & Statistik (Superadmin only) */}
+          {/* Statistik Pengunjung Website (Superadmin only) */}
           {currentUser?.role === 'superadmin' && (
             <button
               onClick={() => handleItemClick(() => onNavigate('reports'))}
               className={navItemClass(isItemActive('reports'))}
             >
-              <Icon name="bar-chart" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Laporan & Statistik</span>
+              <Icon name="bar-chart" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Statistik Pengunjung Website</span>
             </button>
           )}
 

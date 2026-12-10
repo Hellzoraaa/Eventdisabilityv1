@@ -22,7 +22,7 @@ import { EventCatalogPublic } from './components/EventCatalogPublic.tsx';
 import { DashboardMitra } from './components/DashboardMitra.tsx';
 import { DashboardSuperadmin } from './components/DashboardSuperadmin.tsx';
 import { UserManagement } from './components/UserManagement.tsx';
-import { Reports } from './components/Reports.tsx';
+import { VisitorStatistics } from './components/VisitorStatistics.tsx';
 import { PetaPersebaran } from './components/PetaPersebaran.tsx';
 import { EventManagement } from './components/EventManagement.tsx';
 import { SubmissionApprovals } from './components/SubmissionApprovals.tsx';
@@ -43,6 +43,7 @@ import { EvaluasiManagement } from './components/EvaluasiManagement.tsx';
 import { ArticleManagement } from './components/ArticleManagement.tsx';
 import { ContactManagement } from './components/ContactManagement.tsx';
 import { InvitationEventPage } from './components/InvitationEventPage.tsx';
+import { setVisitorTrackingEnabled } from './utils/visitorTracking.ts';
 
 export default function App() {
   // Views: 'events' | 'mitra' | 'superadmin' | 'map' | 'users' | 'reports' | 'manage_events' | 'participants' | 'disabilities' | 'settings'
@@ -286,6 +287,11 @@ export default function App() {
       return () => clearTimeout(t);
     }
   }, [isInitialLoading]);
+
+  // Pelacakan pengunjung hanya untuk halaman publik tanpa login (dashboard tidak dihitung).
+  useEffect(() => {
+    setVisitorTrackingEnabled(!showSplash && activeView === 'events' && !currentUser);
+  }, [showSplash, activeView, currentUser]);
 
   useEffect(() => {
     const startedAt = Date.now();
@@ -1082,12 +1088,12 @@ export default function App() {
           )}
 
           {activeView === 'reports' && (
-            currentUser ? (
-              <Reports onNavigateToParticipants={() => setActiveView('participants')} />
+            currentUser?.role === 'superadmin' ? (
+              <VisitorStatistics />
             ) : (
               <div className="max-w-md mx-auto px-4 py-16 text-center">
                 <LoginRequiredNotice
-                  roleRequired="mitra"
+                  roleRequired="superadmin"
                   onOpenLogin={() => handleOpenLogin()}
                 />
               </div>
@@ -1239,7 +1245,7 @@ export default function App() {
             )
           )}
 
-          {activeView === 'kosakata' && <KosakataIsyarat currentUser={currentUser} />}
+          {activeView === 'kosakata' && currentUser?.role === 'superadmin' && <KosakataIsyarat currentUser={currentUser} />}
 
           {activeView === 'manage_tpq' && (
             currentUser && (currentUser.role === 'superadmin' || currentUser.role === 'mitra') ? (

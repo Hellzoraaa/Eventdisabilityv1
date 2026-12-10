@@ -55,6 +55,7 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
   // Delete modal state
   const [deletingParticipant, setDeletingParticipant] = useState<Participant | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
 
   // Add new participant modal
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -241,25 +242,52 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
     }
   };
 
-  const handleExportCsv = () => {
-    let csv = '\uFEFF';
-    csv += 'No,ID Peserta,Nama Lengkap,Usia,Ragam Disabilitas,No WhatsApp,Email,Event Terdaftar,Kebutuhan Fasilitas,Status Kehadiran,Waktu Pendaftaran\n';
-    filteredParticipants.forEach((p, idx) => {
-      const fasil = (p.kebutuhanFasilitas || []).join('; ');
-      const waktu = p.waktuDaftar ? new Date(p.waktuDaftar).toLocaleString('id-ID') : '-';
-      csv += `${idx + 1},"${p.id}","${p.namaLengkap}",${p.usia},"${p.kategoriDisabilitas}","${p.noWa}","${p.email || '-'}","${p.eventTitle || '-'}","${fasil}","${p.statusKehadiran}","${waktu}"\n`;
-    });
+  const handleExportPdf = async () => {
+    if (isExportingPdf) return;
+    setIsExportingPdf(true);
+    try {
+      const mod = await import('../utils/participantReportPdf.ts');
+      const { buildParticipantReportPdf, participantReportFileName, pdfLabel, pdfDateTime } = mod;
+      const logo = await mod.loadLogoDataUrl('/logo-quran.png');
+      const rows = filteredParticipants;
+      const count = (fn: (p: Participant) => boolean) => rows.filter(fn).length;
+      const byKategori = new Map<string, number>();
+      rows.forEach(p => { const k = pdfLabel(p.kategoriDisabilitas); byKategori.set(k, (byKategori.get(k) || 0) + 1); });
 
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `Data_Peserta_Pelatihan_${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    showNotification('success', 'Data peserta berhasil diexport ke CSV / Excel');
+      const filters: string[] = [];
+      if (disabilityFilter !== 'all') filters.push(`Kategori peserta: ${pdfLabel(disabilityFilter)}`);
+      if (statusFilter !== 'all') filters.push(`Status: ${pdfLabel(statusFilter)}`);
+      if (searchQuery.trim()) filters.push(`Pencarian: "${searchQuery.trim()}"`);
+
+      const doc = await buildParticipantReportPdf({
+        title: 'Laporan Data Peserta Kegiatan',
+        infoLines: [`Kegiatan: ${selectedEventTitle || 'Semua Kegiatan'}`, `Filter: ${filters.length ? filters.join(', ') : 'Semua peserta'}`],
+        summary: [
+          ['Total Peserta', rows.length, 'Peserta sesuai filter yang diterapkan'],
+          ['Hadir', count(p => p.statusKehadiran === 'hadir'), 'Sudah hadir pada kegiatan'],
+          ['Terdaftar', count(p => p.statusKehadiran === 'terdaftar'), 'Terdaftar dan belum hadir'],
+          ['Batal', count(p => p.statusKehadiran === 'batal'), 'Membatalkan pendaftaran'],
+        ],
+        breakdownTitle: 'Jumlah Peserta per Kategori',
+        breakdownHead: 'Kategori Peserta',
+        breakdown: Array.from(byKategori.entries()).sort((a, b) => b[1] - a[1]).map(([label, c]) => ({ label, count: c })),
+        tableTitle: 'Data Peserta',
+        head: ['No', 'Nama Lengkap', 'Usia', 'Kategori Peserta', 'No WhatsApp', 'Email', 'Kebutuhan Fasilitas', 'Status', 'Waktu Daftar'],
+        body: rows.map((p, i) => [
+          String(i + 1), p.namaLengkap, p.usia ? String(p.usia) : '-', pdfLabel(p.kategoriDisabilitas), p.noWa || '-', p.email || '-',
+          (p.kebutuhanFasilitas || []).join(', ') || '-', pdfLabel(p.statusKehadiran), pdfDateTime(p.waktuDaftar),
+        ]),
+        columnWidths: { 0: 10, 2: 12, 7: 20, 8: 30 },
+        logoDataUrl: logo,
+      });
+      doc.save(participantReportFileName('Laporan_Data_Peserta_Kegiatan'));
+      showNotification('success', 'Laporan data peserta berhasil diunduh (PDF)');
+    } catch (err) {
+      console.error('Gagal membuat PDF peserta:', err);
+      showNotification('error', 'Gagal membuat PDF data peserta');
+    } finally {
+      setIsExportingPdf(false);
+    }
   };
 
   // Safe participants array and filter
@@ -395,11 +423,12 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
 
         <div className="flex flex-wrap items-center gap-3">
           <button
-            onClick={handleExportCsv}
-            className="px-4 py-2.5 bg-surface-container hover:bg-surface-container-high text-on-surface rounded-xl text-[12px] font-semibold flex items-center gap-2 border border-outline-variant/30 transition-all cursor-pointer"
+            onClick={handleExportPdf}
+            disabled={isExportingPdf}
+            className="px-4 py-2.5 bg-surface-container hover:bg-surface-container-high text-on-surface rounded-xl text-[12px] font-semibold flex items-center gap-2 border border-outline-variant/30 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-wait"
           >
             <Icon name="file_download" className="text-[18px]" />
-            <span>Unduh CSV Peserta</span>
+            <span>{isExportingPdf ? 'Menyiapkan PDF...' : 'Unduh PDF Peserta'}</span>
           </button>
 
           {!isMitra && (
@@ -529,7 +558,7 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
               <thead className="bg-surface-container-low text-on-surface-variant font-medium border-b border-outline-variant/30">
                 <tr>
                   <th className="py-3 px-4">Nama Lengkap & Usia</th>
-                  <th className="py-3 px-4">Ragam Disabilitas</th>
+                  <th className="py-3 px-4">Kategori Peserta</th>
                   <th className="py-3 px-4">Kontak (WhatsApp & Email)</th>
                   <th className="py-3 px-4">Event Pelatihan</th>
                   <th className="py-3 px-4">Nilai Pretest</th>
@@ -697,7 +726,7 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-on-surface-variant font-medium mb-1">Ragam Disabilitas</label>
+                  <label className="block text-on-surface-variant font-medium mb-1">Kategori Peserta</label>
                   <select
                     value={editForm.kategoriDisabilitas}
                     onChange={e => setEditForm({ ...editForm, kategoriDisabilitas: e.target.value as any })}
@@ -847,7 +876,7 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-on-surface-variant font-medium mb-1">Ragam Disabilitas</label>
+                  <label className="block text-on-surface-variant font-medium mb-1">Kategori Peserta</label>
                   <select
                     value={addForm.kategoriDisabilitas}
                     onChange={e => setAddForm({ ...addForm, kategoriDisabilitas: e.target.value as any })}

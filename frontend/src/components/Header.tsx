@@ -117,7 +117,7 @@ export const Header: React.FC<HeaderProps> = ({
       case 'users':
         return 'Manajemen User & Mitra';
       case 'reports':
-        return 'Laporan & Statistik Sistem';
+        return 'Statistik Pengunjung Website';
       case 'settings':
         return 'Application Setting';
       case 'articles':

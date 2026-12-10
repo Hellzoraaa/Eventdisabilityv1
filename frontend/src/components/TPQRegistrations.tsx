@@ -24,8 +24,6 @@ interface Props {
   fixedProgramId?: string;
 }
 
-const csvCell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-
 const formatDate = (iso: string) => {
   if (!iso) return '-';
   const d = new Date(iso);
@@ -79,23 +77,48 @@ export const TPQRegistrations: React.FC<Props> = ({ scope, fixedProgramId }) => 
   const totalNetra = rows.filter(r => r.kategoriDisabilitas === 'Tunanetra').length;
   const totalRungu = rows.filter(r => r.kategoriDisabilitas === 'Tuli').length;
 
-  const exportCsv = () => {
-    const header = ['No', 'Nama Lengkap', 'Usia', 'Jenis Kelamin', 'Alamat', 'Kategori Peserta', 'No WhatsApp', 'Email', 'Lembaga Pendidikan'];
-    if (scope === 'superadmin') header.push('Mitra Penyelenggara');
-    header.push('Catatan Khusus', 'Waktu Pendaftaran');
-    const lines = filtered.map((r, i) => {
-      const cols: unknown[] = [i + 1, r.namaLengkap, r.usia || '', r.gender || '', (r as any).alamat || '', r.kategoriDisabilitas, r.noWa, r.email, r.programName];
-      if (scope === 'superadmin') cols.push(r.mitraName);
-      cols.push(r.catatanKhusus, r.waktuDaftar);
-      return cols.map(csvCell).join(',');
-    });
-    const blob = new Blob(['\uFEFF' + [header.map(csvCell).join(','), ...lines].join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Data_Peserta_TPQ_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const exportPdf = async () => {
+    if (exportingPdf || filtered.length === 0) return;
+    setExportingPdf(true);
+    try {
+      const mod = await import('../utils/participantReportPdf.ts');
+      const logo = await mod.loadLogoDataUrl('/logo-quran.png');
+      const byKategori = new Map<string, number>();
+      filtered.forEach(r => { const k = mod.pdfLabel(r.kategoriDisabilitas); byKategori.set(k, (byKategori.get(k) || 0) + 1); });
+      const programName = programFilter === 'all' ? 'Semua Lembaga Pendidikan' : (programs.find(([id]) => id === programFilter)?.[1] || 'Pembelajaran');
+      const filters: string[] = [];
+      if (kategoriFilter !== 'all') filters.push(`Kategori: ${kategoriFilter}`);
+      if (search.trim()) filters.push(`Pencarian: "${search.trim()}"`);
+      const isSuper = scope === 'superadmin';
+
+      const doc = await mod.buildParticipantReportPdf({
+        title: 'Laporan Data Peserta Pembelajaran',
+        infoLines: [`Pembelajaran: ${programName}`, `Filter: ${filters.length ? filters.join(', ') : 'Semua peserta'}`],
+        summary: [
+          ['Total Peserta', filtered.length, 'Peserta sesuai filter yang diterapkan'],
+          ['Tunanetra', filtered.filter(r => r.kategoriDisabilitas === 'Tunanetra').length, 'Kategori peserta Tunanetra'],
+          ['Tuli', filtered.filter(r => r.kategoriDisabilitas === 'Tuli').length, 'Kategori peserta Tuli'],
+        ],
+        breakdownTitle: 'Peserta per Kategori',
+        breakdownHead: 'Kategori Peserta',
+        breakdown: Array.from(byKategori.entries()).sort((a, b) => b[1] - a[1]).map(([label, count]) => ({ label, count })),
+        tableTitle: 'Data Peserta',
+        head: ['No', 'Nama Lengkap', 'Usia', 'Jenis Kelamin', 'Kategori', 'No WhatsApp', 'Email', 'Lembaga Pendidikan', ...(isSuper ? ['Mitra'] : []), 'Waktu Daftar'],
+        body: filtered.map((r, i) => [
+          String(i + 1), r.namaLengkap, r.usia ? String(r.usia) : '-', r.gender || '-', r.kategoriDisabilitas || '-', r.noWa || '-', r.email || '-',
+          r.programName || '-', ...(isSuper ? [r.mitraName || '-'] : []), mod.pdfDateTime(r.waktuDaftar),
+        ]),
+        columnWidths: isSuper ? { 0: 10, 2: 12, 3: 20, 9: 28 } : { 0: 10, 2: 12, 3: 20, 8: 28 },
+        logoDataUrl: logo,
+      });
+      doc.save(mod.participantReportFileName('Laporan_Data_Peserta_Pembelajaran'));
+    } catch (e) {
+      console.error('Gagal membuat PDF peserta pembelajaran:', e);
+      setError('Gagal membuat PDF data peserta.');
+    } finally {
+      setExportingPdf(false);
+    }
   };
 
   const inputCls = 'px-3.5 py-2 border border-outline-variant/50 rounded-xl text-[13px] bg-surface-container-lowest focus:outline-none focus:ring-1 focus:ring-primary focus:border-primary';
@@ -138,8 +161,8 @@ export const TPQRegistrations: React.FC<Props> = ({ scope, fixedProgramId }) => 
         <button type="button" onClick={load} className="px-4 py-2 rounded-xl border border-outline-variant/40 text-[12px] font-semibold hover:bg-surface-container cursor-pointer inline-flex items-center gap-1.5">
           <Icon name="refresh" className="text-[18px]" />Muat Ulang
         </button>
-        <button type="button" onClick={exportCsv} disabled={filtered.length === 0} className="px-4 py-2 rounded-xl bg-surface-container hover:bg-surface-container-high border border-outline-variant/30 text-[12px] font-semibold disabled:opacity-50 cursor-pointer inline-flex items-center gap-1.5">
-          <Icon name="file_download" className="text-[18px]" />Unduh CSV
+        <button type="button" onClick={exportPdf} disabled={filtered.length === 0 || exportingPdf} className="px-4 py-2 rounded-xl bg-surface-container hover:bg-surface-container-high border border-outline-variant/30 text-[12px] font-semibold disabled:opacity-50 cursor-pointer inline-flex items-center gap-1.5">
+          <Icon name="file_download" className="text-[18px]" />{exportingPdf ? 'Menyiapkan PDF...' : 'Unduh PDF'}
         </button>
       </div>
 
