@@ -29,7 +29,7 @@ import { SubmissionApprovals } from './components/SubmissionApprovals.tsx';
 import { ParticipantManagement } from './components/ParticipantManagement.tsx';
 import { DisabilityManagement } from './components/DisabilityManagement.tsx';
 import { ApplicationSettingsDashboard } from './components/ApplicationSettingsDashboard.tsx';
-import { LogsModal } from './components/LogsModal.tsx';
+import { LogsPage } from './components/LogsPage.tsx';
 import { LoginFormModal } from './components/LoginFormModal.tsx';
 import { ChangePasswordModal } from './components/ChangePasswordModal.tsx';
 import { LoginRequiredNotice } from './components/LoginRequiredNotice.tsx';
@@ -67,6 +67,7 @@ export default function App() {
     | 'settings'
     | 'articles'
     | 'contacts'
+    | 'logs'
   >('events');
   const [eventRoute, setEventRoute] = useState(() => parseEventRoute(window.location.hash));
   const [invitationToken, setInvitationToken] = useState<string | null>(() => window.location.hash.match(/^#undangan\/([^/?#]+)/)?.[1] || null);
@@ -119,9 +120,8 @@ export default function App() {
     logoContainerBg: 'white',
   });
 
-  // System Logs & Logs Modal state
+  // System Logs state (ditampilkan di halaman 'logs')
   const [systemLogs, setSystemLogs] = useState<SystemLog[]>([]);
-  const [isLogsModalOpen, setIsLogsModalOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isDesktopSidebarExpanded, setIsDesktopSidebarExpanded] = useState(false);
 
@@ -484,6 +484,14 @@ export default function App() {
     }
   };
 
+  // Muat ulang log setiap kali halaman Logs Sistem dibuka
+  useEffect(() => {
+    if (activeView === 'logs' && currentUser?.role === 'superadmin') {
+      handleRefreshLogs();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeView, currentUser?.role]);
+
   const handleDeleteLogItem = async (id: string) => {
     try {
       const res = await fetch(`/api/logs/${id}`, { method: 'DELETE' });
@@ -720,7 +728,6 @@ export default function App() {
         currentUser={currentUser}
         appSettings={appSettings}
         onNavigate={setActiveView}
-        onOpenLogs={() => { if (currentUser?.role === 'superadmin') setIsLogsModalOpen(true); }}
         onOpenChangePassword={() => setIsChangePasswordModalOpen(true)}
         isMobileOpen={isMobileMenuOpen}
         onCloseMobile={() => setIsMobileMenuOpen(false)}
@@ -739,7 +746,7 @@ export default function App() {
           onNavigate={setActiveView}
           onOpenLogin={handleOpenLogin}
           onLogout={handleLogout}
-          onOpenLogs={() => { if (currentUser?.role === 'superadmin') setIsLogsModalOpen(true); }}
+          onOpenLogs={() => { if (currentUser?.role === 'superadmin') setActiveView('logs'); }}
           onOpenChangePassword={() => setIsChangePasswordModalOpen(true)}
           unreadLogsCount={systemLogs.length}
           onToggleMobileMenu={() => setIsMobileMenuOpen(prev => !prev)}
@@ -967,6 +974,15 @@ export default function App() {
 
           {activeView === 'contacts' && currentUser?.role === 'superadmin' && (
             <ContactManagement />
+          )}
+
+          {activeView === 'logs' && currentUser?.role === 'superadmin' && (
+            <LogsPage
+              logs={systemLogs}
+              onRefreshLogs={handleRefreshLogs}
+              onClearLogs={handleClearLogs}
+              onDeleteLogItem={handleDeleteLogItem}
+            />
           )}
 
           {activeView === 'mitra' && (
@@ -1306,16 +1322,6 @@ export default function App() {
         </main>
         </div>
       </div>
-
-      {/* Activity Logs System Modal (User request #3) */}
-      {currentUser?.role === 'superadmin' && <LogsModal
-        isOpen={isLogsModalOpen}
-        onClose={() => setIsLogsModalOpen(false)}
-        logs={systemLogs}
-        onRefreshLogs={handleRefreshLogs}
-        onClearLogs={handleClearLogs}
-        onDeleteLogItem={handleDeleteLogItem}
-      />}
 
       {/* Login Form Modal */}
       <LoginFormModal

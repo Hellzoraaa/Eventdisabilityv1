@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import crypto from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import bcrypt from 'bcryptjs';
 import { createServer as createViteServer } from 'vite';
 import type {
@@ -454,18 +455,147 @@ async function syncAllMitraCommunities() {
   }
 }
 
-async function addSystemLog(user: string, userRole: string, action: string, module: string, details: string, status: SystemLog['status'] = 'info') {
+// ======================== SYSTEM LOG: IDENTITAS PELAKU ========================
+// Setiap log menyimpan ID akun pelaku + salinan email/kontak/organisasi saat kejadian.
+// Salinan dipakai bila akun kemudian dihapus; selama akun masih ada, data terbaru dari
+// tabel users yang ditampilkan (lihat LOG_SELECT).
+interface LogActor {
+  id: string | null;
+  name: string;
+  role: string;
+  email: string | null;
+  phone: string | null;
+  organizationName: string | null;
+}
+
+interface LogRequestContext {
+  /** Mengambil akun dari cookie sesi request ini (di-cache; hanya query DB bila dibutuhkan). */
+  resolveActor: () => Promise<LogActor | null>;
+}
+
+// Konteks per-request: addSystemLog() dapat mengetahui siapa yang sedang login walaupun
+// pemanggilnya hanya mengirim nama tetap seperti 'Pengguna' atau 'Super Administrator'.
+const logRequestContext = new AsyncLocalStorage<LogRequestContext>();
+
+function actorFromUser(user: any): LogActor {
+  const organization = user?.organizationName ?? user?.organization_name;
+  return {
+    id: user?.id != null && user.id !== '' ? String(user.id) : null,
+    name: String(user?.name || 'Pengguna'),
+    role: String(user?.role || 'mitra'),
+    email: user?.email ? String(user.email) : null,
+    phone: user?.phone ? String(user.phone) : null,
+    organizationName: organization ? String(organization) : null,
+  };
+}
+
+// Nama modul lama/tidak konsisten dipetakan ke modul standar agar filter di Logs Sistem lengkap.
+const LOG_MODULE_ALIASES: Record<string, string> = {
+  'Kategori Event': 'categories',
+  'Sertifikasi': 'certificates',
+  'users': 'system',
+};
+function normalizeLogModule(module: string): string {
+  const value = String(module || 'system').trim().slice(0, 100) || 'system';
+  return LOG_MODULE_ALIASES[value] || value;
+}
+
+const LOG_STATUSES = ['success', 'info', 'warning', 'error'] as const;
+
+let systemLogSchemaPromise: Promise<void> | null = null;
+function ensureSystemLogSchema(pool: any): Promise<void> {
+  if (!systemLogSchemaPromise) {
+    systemLogSchemaPromise = (async () => {
+      await ensureColumn(pool, 'system_logs', 'user_id', 'VARCHAR(50) NULL');
+      await ensureColumn(pool, 'system_logs', 'user_email', 'VARCHAR(255) NULL');
+      await ensureColumn(pool, 'system_logs', 'user_phone', 'VARCHAR(30) NULL');
+      await ensureColumn(pool, 'system_logs', 'user_organization', 'VARCHAR(255) NULL');
+      const [idx] = await pool.query(
+        "SELECT COUNT(*) AS n FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'system_logs' AND INDEX_NAME = 'idx_logs_user_id'"
+      );
+      if (!Number((idx as any[])[0]?.n)) await pool.query('ALTER TABLE system_logs ADD INDEX idx_logs_user_id (user_id)');
+
+      // Backfill log lama: hubungkan ke akun hanya bila nama + peran cocok dengan TEPAT SATU akun,
+      // agar log tidak salah dikaitkan ke orang lain yang kebetulan bernama sama.
+      try {
+        await pool.query(
+          `UPDATE system_logs l
+             JOIN (SELECT name, role, MIN(user_id_string) AS uid, MIN(email) AS email,
+                          MIN(phone) AS phone, MIN(organization_name) AS organization
+                     FROM users GROUP BY name, role HAVING COUNT(*) = 1) u
+               ON u.name = l.user AND u.role = l.user_role
+              SET l.user_id = u.uid, l.user_email = u.email,
+                  l.user_phone = u.phone, l.user_organization = u.organization
+            WHERE l.user_id IS NULL`
+        );
+      } catch (error) {
+        console.warn('[System Log] Backfill identitas log lama dilewati:', error instanceof Error ? error.message : String(error));
+      }
+    })().catch((error) => {
+      systemLogSchemaPromise = null; // izinkan percobaan ulang pada pemanggilan berikutnya
+      throw error;
+    });
+  }
+  return systemLogSchemaPromise;
+}
+
+/**
+ * Mencatat satu aktivitas. Urutan penentuan pelaku:
+ *   1) options.actor / options.userId (eksplisit, mis. saat login atau OTP yang belum punya sesi)
+ *   2) akun dari cookie sesi request yang sedang berjalan
+ *   3) nama/peran yang dikirim pemanggil (pengunjung, sistem)
+ * Mengembalikan ID log, atau null bila gagal disimpan.
+ */
+async function addSystemLog(
+  user: string,
+  userRole: string,
+  action: string,
+  module: string,
+  details: string,
+  status: SystemLog['status'] = 'info',
+  options: { actor?: LogActor | null; userId?: string | null } = {}
+): Promise<string | null> {
   try {
     const pool = await getPool();
+    let schemaReady = true;
+    try {
+      await ensureSystemLogSchema(pool);
+    } catch (error) {
+      schemaReady = false;
+      console.error('[System Log] Gagal menyiapkan kolom identitas, log disimpan tanpa detail pelaku:', error);
+    }
+
+    let actor: LogActor | null = options.actor ?? null;
+    if (!actor && options.userId) {
+      const found = await getUserById(String(options.userId));
+      actor = found ? actorFromUser(found) : null;
+    }
+    if (!actor) actor = (await logRequestContext.getStore()?.resolveActor()) ?? null;
+
     const id = `log_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    await pool.query(
-      `INSERT INTO system_logs
-        (log_id_string, user, user_role, action, module, details, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [id, user || 'Sistem', userRole || 'system', action, module, details, status]
-    );
+    const finalUser = actor?.name || user || 'Sistem';
+    const finalRole = actor?.role || userRole || 'system';
+    const finalModule = normalizeLogModule(module);
+    if (schemaReady) {
+      await pool.query(
+        `INSERT INTO system_logs
+          (log_id_string, user, user_role, action, module, details, status,
+           user_id, user_email, user_phone, user_organization)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, finalUser, finalRole, action, finalModule, details, status,
+         actor?.id ?? null, actor?.email ?? null, actor?.phone ?? null, actor?.organizationName ?? null]
+      );
+    } else {
+      await pool.query(
+        `INSERT INTO system_logs (log_id_string, user, user_role, action, module, details, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [id, finalUser, finalRole, action, finalModule, details, status]
+      );
+    }
+    return id;
   } catch (error) {
     console.error('[System Log] error:', error);
+    return null;
   }
 }
 
@@ -551,6 +681,7 @@ const auditModuleForPath = (pathname: string): string => {
   if (pathname.includes('/articles') || pathname.includes('/article-')) return 'articles';
   if (pathname.includes('/bank-soal')) return 'bank-soal';
   if (pathname.includes('/kosakata-isyarat')) return 'kosakata-isyarat';
+  if (pathname.startsWith('/certificates')) return 'certificates';
   if (pathname.includes('/test/')) return 'assessment';
   if (pathname.includes('/evaluasi')) return 'evaluasi';
   if (pathname.includes('/app-settings')) return 'settings';
@@ -568,9 +699,27 @@ const auditActionForRequest = (method: string, pathname: string): string => {
   return 'Aktivitas Data';
 };
 
+// Konteks pelaku per-request untuk addSystemLog(). Harus dipasang SEBELUM middleware audit & semua route.
+app.use('/api', (req, _res, next) => {
+  let cached: Promise<LogActor | null> | null = null;
+  const resolveActor = () => {
+    if (!cached) {
+      cached = (async () => {
+        const sessionUserId = readSessionUserId(req);
+        if (!sessionUserId) return null;
+        const found = await getUserById(sessionUserId);
+        return found ? actorFromUser(found) : null;
+      })().catch(() => null);
+    }
+    return cached;
+  };
+  logRequestContext.run({ resolveActor }, () => next());
+});
+
 app.use('/api', (req, res, next) => {
   const method = req.method.toUpperCase();
   const pathname = req.path;
+  const requestContext = logRequestContext.getStore();
   const hasDedicatedAudit =
     pathname.startsWith('/auth/') || pathname.startsWith('/users') || pathname === '/app-settings' ||
     pathname.startsWith('/event-categories') ||
@@ -586,16 +735,9 @@ app.use('/api', (req, res, next) => {
     if (res.statusCode < 200 || res.statusCode >= 400) return;
     void (async () => {
       try {
-        const sessionUserId = readSessionUserId(req);
-        let actorName = 'Pengunjung';
-        let actorRole: string = 'guest';
-        if (sessionUserId) {
-          const actor = await getUserById(sessionUserId);
-          if (actor) {
-            actorName = actor.name || 'Pengguna';
-            actorRole = actor.role || 'mitra';
-          }
-        }
+        const actor = (await requestContext?.resolveActor()) ?? null;
+        const actorName = actor?.name || 'Pengunjung';
+        const actorRole: string = actor?.role || 'guest';
 
         const body = req.body && typeof req.body === 'object' ? req.body : {};
         const fields = Object.keys(body).filter((key) => !/password|token|otp|secret|email|phone|logo|image|file|base64/i.test(key));
@@ -616,7 +758,8 @@ app.use('/api', (req, res, next) => {
           action,
           moduleName,
           `${actorName} ${operation} ${target}${resourceId && !resourceName ? ` (ID: ${resourceId})` : ''}.${changedFields} HTTP ${method} ${res.statusCode} dalam ${duration} ms.`,
-          'success'
+          'success',
+          { actor }
         );
       } catch (error) {
         console.error('[Audit Middleware] Gagal mencatat aktivitas:', error);
@@ -718,12 +861,14 @@ app.post('/api/auth/login', async (req, res) => {
 
     const dbUser = rows[0] as any;
     if (!dbUser.password || !(await bcrypt.compare(password, dbUser.password))) {
+      // Hanya akun yang terdaftar yang dicatat agar percobaan acak tidak membanjiri tabel log.
+      await addSystemLog(dbUser.name, dbUser.role, 'Login Gagal', 'auth', `Percobaan login ke akun ${dbUser.email} gagal: kata sandi salah.`, 'warning', { actor: actorFromUser(dbUser) });
       return res.status(401).json({ error: 'Kata sandi tidak valid. Periksa kembali kata sandi Anda.' });
     }
 
     setSessionCookie(res, String(dbUser.id));
     const { password: _password, ...safeUser } = dbUser;
-    await addSystemLog(dbUser.name, dbUser.role, 'Login', 'auth', `Pengguna ${dbUser.email} berhasil login.`, 'success');
+    await addSystemLog(dbUser.name, dbUser.role, 'Login', 'auth', `Pengguna ${dbUser.email} berhasil login.`, 'success', { actor: actorFromUser(dbUser) });
     return res.json({ success: true, user: safeUser, message: `Selamat datang kembali, ${dbUser.name}` });
   } catch (error) {
     console.error('[Auth Login] error:', error);
@@ -752,7 +897,7 @@ app.post('/api/auth/change-password', async (req, res) => {
 
     const newHash = await bcrypt.hash(String(newPassword), 12);
     await pool.query('UPDATE users SET password = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id_string = ?', [newHash, String(userId)]);
-    await addSystemLog(target.name, target.role, 'Perubahan Password', 'auth', `Password pengguna ${target.name} diperbarui.`, 'success');
+    await addSystemLog(target.name, target.role, 'Perubahan Password', 'auth', `Password pengguna ${target.name} diperbarui.`, 'success', { userId: String(target.id) });
     return res.json({ success: true, message: `Kata sandi untuk ${target.name} berhasil diperbarui.` });
   } catch (error) {
     console.error('[Auth Change Password] error:', error);
@@ -878,10 +1023,10 @@ app.post('/api/auth/forgot-password', async (req, res) => {
     } catch (mailError: any) {
       console.error('[Forgot Password] Gagal mengirim OTP:', mailError?.message || mailError);
       await pool.query('UPDATE password_resets SET used_at = NOW() WHERE id = ?', [resetId]);
-      await addSystemLog(user.name, user.role, 'Gagal kirim OTP', 'auth', `OTP reset password untuk ${user.email} gagal dikirim.`, 'error');
+      await addSystemLog(user.name, user.role, 'Gagal kirim OTP', 'auth', `OTP reset password untuk ${user.email} gagal dikirim.`, 'error', { userId: String(user.user_id_string) });
       return res.status(502).json({ error: 'Email OTP gagal dikirim. Coba lagi beberapa saat lagi atau hubungi administrator.' });
     }
-    await addSystemLog(user.name, user.role, 'Minta OTP reset password', 'auth', `OTP reset password dikirim ke ${user.email}.`, 'info');
+    await addSystemLog(user.name, user.role, 'Minta OTP reset password', 'auth', `OTP reset password dikirim ke ${user.email}.`, 'info', { userId: String(user.user_id_string) });
 
     return res.json({ success: true, message: FORGOT_SENT_MESSAGE });
   } catch (error) {
@@ -924,7 +1069,7 @@ app.post('/api/auth/verify-otp', async (req, res) => {
         'UPDATE password_resets SET attempts = ?, used_at = IF(? >= ?, NOW(), used_at) WHERE id = ?',
         [attempts, attempts, OTP_MAX_ATTEMPTS, record.id]
       );
-      await addSystemLog(user.name, user.role, 'OTP salah', 'auth', `OTP reset password salah untuk ${user.email}.`, 'warning');
+      await addSystemLog(user.name, user.role, 'OTP salah', 'auth', `OTP reset password salah untuk ${user.email}.`, 'warning', { userId: String(user.user_id_string) });
       return res.status(400).json({ error: OTP_FAIL_MESSAGE });
     }
 
@@ -977,7 +1122,7 @@ app.post('/api/auth/reset-password', async (req, res) => {
     const newHash = await bcrypt.hash(newPassword, 12);
     await pool.query('UPDATE users SET password = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [newHash, user.id]);
     await pool.query('UPDATE password_resets SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL', [user.id]);
-    await addSystemLog(user.name, user.role, 'Reset password (OTP)', 'auth', `Kata sandi ${user.email} berhasil diatur ulang lewat OTP email.`, 'success');
+    await addSystemLog(user.name, user.role, 'Reset password (OTP)', 'auth', `Kata sandi ${user.email} berhasil diatur ulang lewat OTP email.`, 'success', { userId: String(user.user_id_string) });
     return res.json({ success: true, message: 'Kata sandi berhasil diperbarui. Silakan login dengan kata sandi baru.' });
   } catch (error) {
     console.error('[Reset Password] error:', error);
@@ -985,7 +1130,15 @@ app.post('/api/auth/reset-password', async (req, res) => {
   }
 });
 
-app.post('/api/auth/logout', (_req, res) => {
+app.post('/api/auth/logout', async (_req, res) => {
+  try {
+    const actor = await logRequestContext.getStore()?.resolveActor();
+    if (actor) {
+      await addSystemLog(actor.name, actor.role, 'Logout', 'auth', `Pengguna ${actor.email || actor.name} keluar dari sesi.`, 'info', { actor });
+    }
+  } catch (error) {
+    console.error('[Auth Logout] Gagal mencatat log:', error);
+  }
   clearSessionCookie(res);
   return res.json({ success: true, message: 'Berhasil keluar dari sesi.' });
 });
@@ -1163,7 +1316,7 @@ app.put('/api/users/:id', async (req, res) => {
     }
 
     const updated = await getUserById(id);
-    await addSystemLog(updated?.name || current.name, updated?.role || current.role, 'Pembaruan Data Pengguna', 'system', `Data pengguna diperbarui di MySQL.`, 'success');
+    await addSystemLog(updated?.name || current.name, updated?.role || current.role, 'Pembaruan Data Pengguna', 'system', `Data akun ${updated?.name || current.name}${updated?.email ? ` (${updated.email})` : ''} diperbarui di MySQL.`, 'success');
     return res.json({ success: true, user: updated });
   } catch (error) {
     console.error('[Users PUT] error:', error);
@@ -1422,33 +1575,71 @@ app.post('/api/app-settings', async (req, res) => {
 
 // ======================== LOGS ========================
 
+// Kolom identitas diambil dari tabel users (data terbaru) dan memakai salinan saat kejadian bila akun sudah dihapus.
+const LOG_SELECT = `SELECT l.log_id_string AS id, l.timestamp, l.user, l.user_role AS userRole,
+        l.action, l.module, l.details, l.status,
+        l.user_id AS userId,
+        COALESCE(u.email, l.user_email) AS userEmail,
+        COALESCE(NULLIF(u.phone, ''), l.user_phone) AS userPhone,
+        COALESCE(NULLIF(u.organization_name, ''), l.user_organization) AS userOrganization,
+        (u.id IS NOT NULL) AS userExists
+   FROM system_logs l
+   LEFT JOIN users u ON u.user_id_string = l.user_id`;
+
+function mapLogRow(row: any) {
+  return {
+    ...row,
+    userId: row.userId || null,
+    userEmail: row.userEmail || null,
+    userPhone: row.userPhone || null,
+    userOrganization: row.userOrganization || null,
+    userExists: Boolean(Number(row.userExists)),
+  };
+}
+
+// Super Admin melihat SEMUA aktivitas (mitra, super admin lain, pengunjung, sistem) tanpa filter kepemilikan.
 app.get('/api/logs', async (req, res) => {
   try {
     const admin = await requireSuperAdmin(req, res);
     if (!admin) return;
     const pool = await getPool();
+    await ensureSystemLogSchema(pool);
     const module = typeof req.query.module === 'string' ? req.query.module : '';
     const status = typeof req.query.status === 'string' ? req.query.status : '';
+    const role = typeof req.query.role === 'string' ? req.query.role : '';
+    const userId = typeof req.query.userId === 'string' ? req.query.userId : '';
     const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
     const params: any[] = [];
-    let sql = `SELECT log_id_string AS id, timestamp, user, user_role AS userRole, action, module, details, status FROM system_logs`;
     const where: string[] = [];
-    if (module && module !== 'all') { where.push('module = ?'); params.push(module); }
-    if (status && status !== 'all') { where.push('status = ?'); params.push(status); }
+    if (module && module !== 'all') { where.push('l.module = ?'); params.push(module); }
+    if (status && status !== 'all') { where.push('l.status = ?'); params.push(status); }
+    if (role === 'mitra' || role === 'superadmin') { where.push('l.user_role = ?'); params.push(role); }
+    else if (role === 'other') where.push("l.user_role NOT IN ('mitra', 'superadmin')");
+    if (userId) { where.push('l.user_id = ?'); params.push(userId); }
+    let sql = LOG_SELECT;
     if (where.length) sql += ` WHERE ${where.join(' AND ')}`;
-    sql += ' ORDER BY timestamp DESC LIMIT ?';
+    sql += ' ORDER BY l.timestamp DESC LIMIT ?';
     params.push(limit);
     const [rows] = await pool.query(sql, params);
+
     await ensureDeletionAuditTable(pool);
     const [permanentRows] = await pool.query(
-      `SELECT audit_id AS id, timestamp, actor_name AS user, actor_role AS userRole,
-              action, 'system' AS module, details, 'warning' AS status,
-              TRUE AS isPermanent, deleted_count AS deletedCount, target_log_id AS targetLogId
-       FROM system_log_deletion_audit
-       ORDER BY timestamp DESC LIMIT ?`, [limit]
+      `SELECT a.audit_id AS id, a.timestamp, a.actor_name AS user, a.actor_role AS userRole,
+              a.action, 'system' AS module, a.details, 'warning' AS status,
+              TRUE AS isPermanent, a.deleted_count AS deletedCount, a.target_log_id AS targetLogId,
+              a.actor_user_id AS userId, u.email AS userEmail, u.phone AS userPhone,
+              u.organization_name AS userOrganization, (u.id IS NOT NULL) AS userExists
+         FROM system_log_deletion_audit a
+         LEFT JOIN users u ON u.user_id_string = a.actor_user_id
+        ORDER BY a.timestamp DESC LIMIT ?`, [limit]
     );
     const combined = [...(Array.isArray(rows) ? rows : []), ...(Array.isArray(permanentRows) ? permanentRows : [])]
-      .filter((row: any) => (!module || module === 'all' || row.module === module) && (!status || status === 'all' || row.status === status))
+      .map(mapLogRow)
+      .filter((row: any) =>
+        (!module || module === 'all' || row.module === module) &&
+        (!status || status === 'all' || row.status === status) &&
+        (!role || role === 'all' || (role === 'other' ? !['mitra', 'superadmin'].includes(row.userRole) : row.userRole === role)) &&
+        (!userId || row.userId === userId))
       .sort((a: any, b: any) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
       .slice(0, limit);
     return res.json({ logs: combined, total: combined.length });
@@ -1458,22 +1649,98 @@ app.get('/api/logs', async (req, res) => {
   }
 });
 
+// Profil + ringkasan + riwayat terbaru satu pengguna (untuk panel detail di Logs Sistem).
+app.get('/api/logs/user/:userId', async (req, res) => {
+  try {
+    const admin = await requireSuperAdmin(req, res);
+    if (!admin) return;
+    const pool = await getPool();
+    await ensureSystemLogSchema(pool);
+    const userId = String(req.params.userId);
+    const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 30));
+
+    let profile: any = null;
+    const [userRows] = await pool.query(
+      `SELECT user_id_string AS id, name, email, role, phone, organization_name AS organization,
+              province, city, created_at AS registeredAt
+         FROM users WHERE user_id_string = ? LIMIT 1`,
+      [userId]
+    );
+    if (Array.isArray(userRows) && userRows.length) {
+      const u = userRows[0] as any;
+      profile = {
+        id: u.id, username: u.name, email: u.email || null, phone: u.phone || null, role: u.role,
+        organization: u.organization || null, province: u.province || null, city: u.city || null,
+        registeredAt: u.registeredAt ? new Date(u.registeredAt).toISOString() : null, exists: true,
+      };
+    } else {
+      // Akun sudah dihapus: pakai salinan identitas dari log terakhirnya.
+      const [snap] = await pool.query(
+        `SELECT user, user_role, user_email, user_phone, user_organization
+           FROM system_logs WHERE user_id = ? ORDER BY timestamp DESC LIMIT 1`,
+        [userId]
+      );
+      if (Array.isArray(snap) && snap.length) {
+        const l = snap[0] as any;
+        profile = {
+          id: userId, username: l.user, email: l.user_email || null, phone: l.user_phone || null, role: l.user_role,
+          organization: l.user_organization || null, province: null, city: null, registeredAt: null, exists: false,
+        };
+      }
+    }
+    if (!profile) return res.status(404).json({ error: 'Pengguna atau log pengguna tidak ditemukan.' });
+
+    const [statRows] = await pool.query(
+      `SELECT COUNT(*) AS total, MAX(timestamp) AS lastActivity,
+              MAX(CASE WHEN action = 'Login' THEN timestamp END) AS lastLogin,
+              COALESCE(SUM(status = 'warning'), 0) AS warnings, COALESCE(SUM(status = 'error'), 0) AS errors
+         FROM system_logs WHERE user_id = ?`, [userId]
+    );
+    const stat = (statRows as any[])[0] || {};
+    const [moduleRows] = await pool.query(
+      `SELECT module, COUNT(*) AS n FROM system_logs WHERE user_id = ? GROUP BY module ORDER BY n DESC LIMIT 8`, [userId]
+    );
+    const [logRows] = await pool.query(`${LOG_SELECT} WHERE l.user_id = ? ORDER BY l.timestamp DESC LIMIT ?`, [userId, limit]);
+
+    return res.json({
+      profile,
+      stats: {
+        total: Number(stat.total || 0),
+        lastActivity: stat.lastActivity ? new Date(stat.lastActivity).toISOString() : null,
+        lastLogin: stat.lastLogin ? new Date(stat.lastLogin).toISOString() : null,
+        warnings: Number(stat.warnings || 0),
+        errors: Number(stat.errors || 0),
+        byModule: (Array.isArray(moduleRows) ? moduleRows : []).map((m: any) => ({ module: m.module, count: Number(m.n) })),
+      },
+      logs: (Array.isArray(logRows) ? logRows : []).map(mapLogRow),
+    });
+  } catch (error) {
+    console.error('[Logs User GET] error:', error);
+    return res.status(500).json({ error: 'Gagal mengambil riwayat aktivitas pengguna.' });
+  }
+});
+
 app.post('/api/logs', async (req, res) => {
   try {
     const sessionUserId = readSessionUserId(req);
     if (!sessionUserId) return res.status(401).json({ error: 'Silakan login terlebih dahulu.' });
-    const actor = await getUserById(sessionUserId);
-    if (!actor) return res.status(401).json({ error: 'Sesi pengguna tidak valid.' });
+    const found = await getUserById(sessionUserId);
+    if (!found) return res.status(401).json({ error: 'Sesi pengguna tidak valid.' });
     const { action, module, details, status } = req.body ?? {};
     if (!action || !details) return res.status(400).json({ error: 'Action and details are required' });
-    const pool = await getPool();
-    const id = `log_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    await pool.query(
-      `INSERT INTO system_logs (log_id_string, user, user_role, action, module, details, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [id, actor.name, actor.role, action, module || 'system', details, status || 'info']
-    );
-    return res.status(201).json({ success: true, log: { id, timestamp: new Date().toISOString(), user: actor.name, userRole: actor.role, action, module, details, status } });
+    const actor = actorFromUser(found);
+    const safeStatus = (LOG_STATUSES as readonly string[]).includes(status) ? status : 'info';
+    const safeModule = normalizeLogModule(module || 'system');
+    const logId = await addSystemLog(actor.name, actor.role, String(action).slice(0, 255), safeModule, String(details), safeStatus, { actor });
+    if (!logId) return res.status(500).json({ error: 'Gagal menyimpan log ke MySQL.' });
+    return res.status(201).json({
+      success: true,
+      log: {
+        id: logId, timestamp: new Date().toISOString(), user: actor.name, userRole: actor.role,
+        action, module: safeModule, details, status: safeStatus,
+        userId: actor.id, userEmail: actor.email, userPhone: actor.phone, userOrganization: actor.organizationName, userExists: true,
+      },
+    });
   } catch (error) {
     console.error('[Logs POST] error:', error);
     return res.status(500).json({ error: 'Gagal menyimpan log ke MySQL.' });
@@ -5804,6 +6071,7 @@ async function startServer() {
       await ensureSiteVisitsTable(await getPool());
       await ensureVisitorTables(await getPool());
       await ensureContactTables();
+      await ensureSystemLogSchema(await getPool());
       await ensureCertificateSchema(await getPool());
       console.log('[MySQL] Database siap dan tersinkronisasi.');
     } catch (err) {

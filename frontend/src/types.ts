@@ -55,6 +55,40 @@ export interface SystemLog {
   isPermanent?: boolean | number;
   deletedCount?: number;
   targetLogId?: string | null;
+  /** ID akun pelaku (null untuk pengunjung/sistem atau log lama yang tidak dapat dipastikan pemiliknya). */
+  userId?: string | null;
+  userEmail?: string | null;
+  userPhone?: string | null;
+  userOrganization?: string | null;
+  /** false bila akun pelaku sudah dihapus (email/kontak berasal dari salinan saat kejadian). */
+  userExists?: boolean;
+}
+
+export interface LogUserProfile {
+  id: string;
+  /** Nama akun yang dipakai sebagai username di aplikasi ini (tabel users tidak memiliki kolom username terpisah). */
+  username: string;
+  email: string | null;
+  phone: string | null;
+  role: string;
+  organization: string | null;
+  province: string | null;
+  city: string | null;
+  registeredAt: string | null;
+  exists: boolean;
+}
+
+export interface LogUserActivity {
+  profile: LogUserProfile;
+  stats: {
+    total: number;
+    lastActivity: string | null;
+    lastLogin: string | null;
+    warnings: number;
+    errors: number;
+    byModule: { module: string; count: number }[];
+  };
+  logs: SystemLog[];
 }
 
 export type DisabilityType =

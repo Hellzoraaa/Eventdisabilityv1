@@ -22,7 +22,8 @@ interface HeaderProps {
     | 'disabilities'
     | 'settings'
     | 'articles'
-    | 'contacts';
+    | 'contacts'
+    | 'logs';
   currentUser: User | null;
   appSettings?: ApplicationSettings;
   selectedPeriod?: string;
@@ -127,6 +128,8 @@ export const Header: React.FC<HeaderProps> = ({
         return 'Manajemen Materi';
       case 'contacts':
         return 'Kontak & Bantuan';
+      case 'logs':
+        return 'Logs Aktivitas Sistem';
       default:
         return 'Beranda: Event For Disability to Qur\'an';
     }

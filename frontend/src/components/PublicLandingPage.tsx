@@ -2358,27 +2358,26 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
               </p>
             </div>
 
-            {/* Visual Photography Card */}
-            <div className="relative rounded-2xl sm:rounded-3xl overflow-hidden border border-slate-200/90 shadow-md group bg-slate-100">
-              <div className="aspect-[4/3] w-full overflow-hidden">
+            {/* Visual Banner Card: ukuran 4:3 sama seperti foto sebelumnya, banner dipas utuh (tanpa terpotong) */}
+            <div className="relative rounded-2xl sm:rounded-3xl overflow-hidden border border-slate-200/90 shadow-md group bg-[#1d3a0c]">
+              <div className="relative aspect-[4/3] w-full overflow-hidden">
+                {/* Latar: banner yang sama, diperbesar & diburamkan agar area kosong menyatu */}
                 <img
-                  src="/assets/contact-support-disability.jpg"
-                  alt="Layanan Pendampingan & Pembelajaran Al-Qur'an Disabilitas"
-                  className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
+                  src="/assets/contact-support-banner.jpg"
+                  alt=""
+                  aria-hidden="true"
+                  className="absolute inset-0 w-full h-full object-cover object-center scale-125 blur-2xl opacity-90"
                   loading="lazy"
                 />
-              </div>
-              {/* Subtle Bottom Overlay Badge / Caption */}
-              <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/85 via-slate-950/50 to-transparent p-4 sm:p-5 text-white">
-                <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-                  <span className="text-[12.5px] font-bold tracking-wide text-white">
-                    {currentLang === 'id' ? "Sentra Konsultasi Al-Qur'an Inklusif" : 'Inclusive Quran & Support Center'}
-                  </span>
-                </div>
-                <p className="text-[11.5px] text-slate-200 mt-1 line-clamp-1">
-                  {currentLang === 'id' ? 'Pendampingan ramah Braille, & Isyarat ' : 'Braille, Sign Language & Accessible accommodation assistance'}
-                </p>
+                {/* Banner utuh di tengah */}
+                <img
+                  src="/assets/contact-support-banner.jpg"
+                  alt={currentLang === 'id' ? "Sentra Konsultasi Al-Qur'an Inklusif" : 'Inclusive Quran Consultation Center'}
+                  width={1600}
+                  height={582}
+                  className="relative w-full h-full object-contain object-center group-hover:scale-[1.03] transition-transform duration-500"
+                  loading="lazy"
+                />
               </div>
             </div>
 

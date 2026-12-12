@@ -293,10 +293,15 @@ CREATE TABLE IF NOT EXISTS `system_logs` (
   `module` varchar(100) COLLATE utf8mb4_unicode_ci NOT NULL,
   `details` text COLLATE utf8mb4_unicode_ci NOT NULL,
   `status` enum('success','info','warning','error') COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'info',
+  `user_id` varchar(50) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `user_email` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `user_phone` varchar(30) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `user_organization` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `log_id_string` (`log_id_string`),
   KEY `idx_logs_timestamp` (`timestamp`),
-  KEY `idx_logs_module` (`module`)
+  KEY `idx_logs_module` (`module`),
+  KEY `idx_logs_user_id` (`user_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ==========================================================================
@@ -337,6 +342,14 @@ CALL sp_add_column_if_missing('tpq_programs', 'foto_dokumentasi',  'JSON NULL AF
 CALL sp_add_column_if_missing('tpq_programs', 'link_grup_wa',      'VARCHAR(500) NULL AFTER `foto_dokumentasi`');
 -- Data lama TIDAK ditayangkan otomatis; superadmin harus mengizinkan publikasi.
 CALL sp_add_column_if_missing('tpq_programs', 'izinkan_publikasi', 'TINYINT(1) NOT NULL DEFAULT 0 AFTER `is_aktif`');
+
+-- system_logs: identitas pelaku (ID akun + salinan email/kontak/organisasi saat kejadian).
+-- Server juga menambahkan kolom ini otomatis saat start dan menghubungkan log lama yang
+-- namanya cocok dengan tepat satu akun.
+CALL sp_add_column_if_missing('system_logs', 'user_id',           'VARCHAR(50) NULL');
+CALL sp_add_column_if_missing('system_logs', 'user_email',        'VARCHAR(255) NULL');
+CALL sp_add_column_if_missing('system_logs', 'user_phone',        'VARCHAR(30) NULL');
+CALL sp_add_column_if_missing('system_logs', 'user_organization', 'VARCHAR(255) NULL');
 
 -- application_settings / quran_communities (untuk database yang lebih lama)
 CALL sp_add_column_if_missing('application_settings', 'about_bg_image', 'LONGTEXT NULL AFTER `header_bg_image`');

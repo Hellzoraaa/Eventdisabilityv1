@@ -23,11 +23,11 @@ interface SidebarProps {
     | 'disabilities'
     | 'settings'
     | 'articles'
-    | 'contacts';
+    | 'contacts'
+    | 'logs';
   currentUser: User | null;
   appSettings?: ApplicationSettings;
   onNavigate: (view: any) => void;
-  onOpenLogs?: () => void;
   onOpenChangePassword?: () => void;
   isMobileOpen?: boolean;
   onCloseMobile?: () => void;
@@ -40,7 +40,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   currentUser,
   appSettings,
   onNavigate,
-  onOpenLogs,
   onOpenChangePassword,
   isMobileOpen = false,
   onCloseMobile,
@@ -387,10 +386,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
 
           {/* Logs Sistem */}
-          {currentUser?.role === 'superadmin' && onOpenLogs && (
+          {currentUser?.role === 'superadmin' && (
             <button
-              onClick={() => handleItemClick(onOpenLogs)}
-              className={navItemClass(false)}
+              onClick={() => handleItemClick(() => onNavigate('logs'))}
+              className={navItemClass(isItemActive('logs'))}
+              aria-current={isItemActive('logs') ? 'page' : undefined}
             >
               <Icon name="activity" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Logs Sistem</span>
             </button>
