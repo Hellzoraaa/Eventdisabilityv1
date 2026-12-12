@@ -1,7 +1,5 @@
 import PDFDocument from 'pdfkit';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { TEMPLATE_B64 } from './certificateAssets.ts';
 
 export interface CertificateData {
   nomor: string;
@@ -191,32 +189,24 @@ const TPL_HEADER = {
 
 interface TemplateAssets {
   bg1: Buffer; bg2: Buffer; logo: Buffer;
-  fonts: Record<'reg' | 'bold' | 'ital' | 'serifBold' | 'serifItal' | 'serifBoldItal', string>;
+  fonts: Record<'reg' | 'bold' | 'ital' | 'serifBold' | 'serifItal' | 'serifBoldItal', Buffer>;
 }
-let templateAssetsCache: TemplateAssets | null | undefined;
+let templateAssetsCache: TemplateAssets | undefined;
 
+/** Aset template ditanam di certificateAssets.ts, jadi ikut ter-bundle: tidak ada file terpisah yang bisa ketinggalan saat deploy. */
 function loadTemplateAssets(): TemplateAssets | null {
-  if (templateAssetsCache !== undefined) return templateAssetsCache;
-  const here = (() => { try { return path.dirname(fileURLToPath(import.meta.url)); } catch { return process.cwd(); } })();
-  // Dev (tsx): backend/assets · build (dist/server.js): ../assets · dijalankan dari folder backend: ./assets
-  const candidates = [path.join(here, 'assets', 'sertifikat'), path.join(here, '..', 'assets', 'sertifikat'), path.join(process.cwd(), 'assets', 'sertifikat'), path.join(process.cwd(), 'backend', 'assets', 'sertifikat')];
-  for (const dir of candidates) {
-    try {
-      const f = (n: string) => path.join(dir, n);
-      const fn = (n: string) => path.join(dir, 'fonts', n);
-      const a: TemplateAssets = {
-        bg1: fs.readFileSync(f('bg-sertifikat.jpg')), bg2: fs.readFileSync(f('bg-rincian.jpg')), logo: fs.readFileSync(f('logo-kemenag.png')),
-        fonts: {
-          reg: fn('Carlito-Regular.ttf'), bold: fn('Carlito-Bold.ttf'), ital: fn('Carlito-Italic.ttf'),
-          serifBold: fn('Caladea-Bold.ttf'), serifItal: fn('Caladea-Italic.ttf'), serifBoldItal: fn('Caladea-BoldItalic.ttf'),
-        },
-      };
-      for (const p of Object.values(a.fonts)) fs.accessSync(p);
-      return (templateAssetsCache = a);
-    } catch { /* coba lokasi berikutnya */ }
+  if (templateAssetsCache) return templateAssetsCache;
+  try {
+    const buf = (b64: string) => Buffer.from(b64, 'base64');
+    const f = TEMPLATE_B64.fonts;
+    return (templateAssetsCache = {
+      bg1: buf(TEMPLATE_B64.bg1), bg2: buf(TEMPLATE_B64.bg2), logo: buf(TEMPLATE_B64.logo),
+      fonts: { reg: buf(f.reg), bold: buf(f.bold), ital: buf(f.ital), serifBold: buf(f.serifBold), serifItal: buf(f.serifItal), serifBoldItal: buf(f.serifBoldItal) },
+    });
+  } catch (e) {
+    console.error('[Sertifikat] Aset template gagal dimuat; memakai desain bawaan.', e);
+    return null;
   }
-  console.error('[Sertifikat] Aset template tidak ditemukan; memakai desain bawaan.');
-  return (templateAssetsCache = null);
 }
 
 function buildTemplateCertificatePdf(d: CertificateData, t: TemplateAssets): Promise<Buffer> {
