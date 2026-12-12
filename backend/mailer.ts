@@ -84,3 +84,47 @@ export async function sendOtpEmail(p: { to: string; nama: string; otp: string; m
     html,
   });
 }
+
+export async function sendCertificateEmail(p: {
+  to: string;
+  nama: string;
+  namaKegiatan: string;
+  jenis: 'kegiatan' | 'pembelajaran';
+  nomor: string;
+  pdf: Buffer;
+}) {
+  const label = p.jenis === 'kegiatan' ? 'kegiatan' : 'program pembelajaran';
+  const fileName = `Sertifikat - ${p.nama}`.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() + '.pdf';
+  const text = [
+    `Assalamualaikum Warahmatullahi Wabarakatuh ${p.nama},`,
+    '',
+    `Terima kasih telah mengikuti ${label} "${p.namaKegiatan}" sampai selesai.`,
+    'Sebagai bentuk apresiasi, kami lampirkan sertifikat Anda pada email ini (format PDF).',
+    '',
+    `Nomor sertifikat: ${p.nomor}`,
+    '',
+    'Semoga ilmu yang didapat bermanfaat dan membawa keberkahan.',
+    '',
+    'Email ini dikirim otomatis oleh panitia. Jika ada kesalahan data pada sertifikat, silakan hubungi panitia.',
+  ].join('\n');
+
+  const html = `
+    <div style="font-family:Arial,sans-serif;max-width:520px;margin:auto;color:#0f172a;line-height:1.55">
+      <p>Assalamualaikum Warahmatullahi Wabarakatuh ${esc(p.nama)},</p>
+      <p>Terima kasih telah mengikuti ${label} <b>${esc(p.namaKegiatan)}</b> sampai selesai.</p>
+      <p>Sebagai bentuk apresiasi, kami lampirkan <b>sertifikat</b> Anda pada email ini (format PDF).</p>
+      <p style="background:#f1f5f9;border-radius:10px;padding:10px 14px;font-size:13px">Nomor sertifikat: <b>${esc(p.nomor)}</b></p>
+      <p>Semoga ilmu yang didapat bermanfaat dan membawa keberkahan.</p>
+      <p style="color:#64748b;font-size:12px">Email ini dikirim otomatis oleh panitia. Jika ada kesalahan data pada sertifikat, silakan hubungi panitia.</p>
+    </div>`;
+
+  await getTransporter().sendMail({
+    from: `"${process.env.MAIL_SENDER_NAME || 'Panitia Event'}" <${process.env.GMAIL_USER}>`,
+    replyTo: process.env.GMAIL_USER,
+    to: p.to,
+    subject: `Sertifikat ${p.namaKegiatan}`,
+    text,
+    html,
+    attachments: [{ filename: fileName, content: p.pdf, contentType: 'application/pdf' }],
+  });
+}

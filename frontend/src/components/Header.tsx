@@ -15,6 +15,7 @@ interface HeaderProps {
     | 'manage_tpq'
     | 'bank_soal'
     | 'evaluasi'
+    | 'sertifikasi'
     | 'kosakata'
     | 'approvals'
     | 'participants'
@@ -106,6 +107,8 @@ export const Header: React.FC<HeaderProps> = ({
         return 'Bank Soal';
       case 'evaluasi':
         return 'Evaluasi Kegiatan & Narasumber';
+      case 'sertifikasi':
+        return 'Sertifikasi Kegiatan & Pembelajaran';
       case 'kosakata':
         return 'Kosaisyarat Keislaman';
       case 'approvals':

@@ -40,6 +40,7 @@ import { TestPage, parseTestRoute } from './components/TestPage.tsx';
 import { EvaluasiPage, parseEvaluasiRoute } from './components/EvaluasiPage.tsx';
 import { HadirPage, parseHadirRoute } from './components/HadirPage.tsx';
 import { EvaluasiManagement } from './components/EvaluasiManagement.tsx';
+import { SertifikasiManagement } from './components/SertifikasiManagement.tsx';
 import { ArticleManagement } from './components/ArticleManagement.tsx';
 import { ContactManagement } from './components/ContactManagement.tsx';
 import { InvitationEventPage } from './components/InvitationEventPage.tsx';
@@ -58,6 +59,7 @@ export default function App() {
     | 'manage_tpq'
     | 'bank_soal'
     | 'evaluasi'
+    | 'sertifikasi'
     | 'kosakata'
     | 'approvals'
     | 'participants'
@@ -1241,6 +1243,16 @@ export default function App() {
             ) : (
               <div className="max-w-md mx-auto px-4 py-16 text-center">
                 <LoginRequiredNotice roleRequired="mitra" customTitle="Evaluasi" customDescription="Halaman ini hanya dapat diakses Super Admin dan Mitra." onOpenLogin={() => handleOpenLogin('mitra')} />
+              </div>
+            )
+          )}
+
+          {activeView === 'sertifikasi' && (
+            currentUser && currentUser.role === 'superadmin' ? (
+              <SertifikasiManagement />
+            ) : (
+              <div className="max-w-md mx-auto px-4 py-16 text-center">
+                <LoginRequiredNotice roleRequired="superadmin" customTitle="Sertifikasi" customDescription="Hanya Super Admin yang dapat mengirim sertifikat." onOpenLogin={() => handleOpenLogin('superadmin')} />
               </div>
             )
           )}

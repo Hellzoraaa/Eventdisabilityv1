@@ -215,6 +215,20 @@ export interface Participant {
   nilaiPretest?: number | null;
   nilaiPostest?: number | null;
   waktuDaftar: string;
+  /** Jumlah hari peserta tercatat hadir (dihitung server dari event_kehadiran). */
+  hariHadir?: number;
+  /** Total hari kegiatan (tanggal mulai s.d. berakhir). */
+  totalHari?: number;
+  /** Batas minimal hari hadir agar dianggap hadir/lulus (default: semua hari). */
+  minHadir?: number;
+  /** Rincian per tanggal kegiatan. */
+  rincianKehadiran?: KehadiranHari[];
+}
+
+export interface KehadiranHari {
+  tanggal: string;
+  hadir: boolean;
+  jam?: string | null;
 }
 
 export interface QuranCommunity {

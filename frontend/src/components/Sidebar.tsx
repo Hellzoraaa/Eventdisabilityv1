@@ -16,6 +16,7 @@ interface SidebarProps {
     | 'manage_tpq'
     | 'bank_soal'
     | 'evaluasi'
+    | 'sertifikasi'
     | 'kosakata'
     | 'approvals'
     | 'participants'
@@ -312,6 +313,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
               className={navItemClass(isItemActive('evaluasi'))}
             >
               <Icon name="star" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Evaluasi</span>
+            </button>
+          )}
+
+          {/* Sertifikasi Kegiatan & Pembelajaran (khusus Super Admin, tidak tampil di dashboard Mitra) */}
+          {currentUser?.role === 'superadmin' && (
+            <button
+              onClick={() => handleItemClick(() => onNavigate('sertifikasi'))}
+              className={navItemClass(isItemActive('sertifikasi'))}
+            >
+              <Icon name="award" className="text-[18px] shrink-0" /><span className="group-data-[expanded=false]:hidden">Sertifikasi</span>
             </button>
           )}
 

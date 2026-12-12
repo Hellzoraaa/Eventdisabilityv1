@@ -4,6 +4,8 @@ import { Icon } from './Icon.tsx';
 import { Participant, TrainingProposal, User, DisabilityMaster, TPQProgram } from '../types.ts';
 import { TPQRegistrations } from './TPQRegistrations.tsx';
 import { EventPicker, TpqProgramPicker } from './ParticipantPicker.tsx';
+import { KehadiranBadge } from './KehadiranBadge.tsx';
+import { KEHADIRAN_STATUS_LABEL, KehadiranStatus, csvCell, kehadiranStatus, kehadiranText } from '../utils/kehadiran.ts';
 
 interface ParticipantManagementProps {
   currentUser?: User | null;
@@ -34,6 +36,7 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
   const [sourceTab, setSourceTab] = useState<'event' | 'tpq'>('event');
   const [selectedTpqId, setSelectedTpqId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [isSavingMin, setIsSavingMin] = useState(false);
 
   const activeDisabilities = useMemo(() => {
     return (disabilities || []).filter(d => d.isAktif !== false);
@@ -71,8 +74,8 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
     catatanKhusus: '',
   });
 
-  const fetchParticipants = async () => {
-    setIsLoading(true);
+  const fetchParticipants = async (silent = false) => {
+    if (!silent) setIsLoading(true);
     try {
       const res = await fetch('/api/participants');
       if (res.ok) {
@@ -163,10 +166,32 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
       const data = await res.json();
       if (res.ok && data.participant) {
         setParticipants(prev => prev.map(p => p.id === participantId ? data.participant : p));
-        showNotification('success', `Status kehadiran peserta diubah menjadi: ${newStatus.toUpperCase()}`);
+        showNotification('success', newStatus === 'batal' ? 'Pendaftaran peserta dibatalkan.' : 'Pendaftaran peserta diaktifkan kembali.');
       }
     } catch (err) {
       console.error('Error changing status:', err);
+    }
+  };
+
+  // Batas minimal hari hadir kegiatan (menentukan status Hadir & lulus sertifikasi).
+  const handleChangeMinHadir = async (value: string) => {
+    if (!eventFilter || eventFilter === 'all') return;
+    setIsSavingMin(true);
+    try {
+      const res = await fetch(`/api/events/${encodeURIComponent(eventFilter)}/min-kehadiran`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ minHari: value === '' ? null : Number(value) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { showNotification('error', data.error || 'Gagal menyimpan batas minimal kehadiran.'); return; }
+      await fetchParticipants(true);
+      showNotification('success', `Batas minimal hadir diatur: ${data.minHari} dari ${data.totalHari} hari.`);
+    } catch (err) {
+      console.error(err);
+      showNotification('error', 'Terjadi kesalahan jaringan');
+    } finally {
+      setIsSavingMin(false);
     }
   };
 
@@ -256,7 +281,7 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
 
       const filters: string[] = [];
       if (disabilityFilter !== 'all') filters.push(`Kategori peserta: ${pdfLabel(disabilityFilter)}`);
-      if (statusFilter !== 'all') filters.push(`Status: ${pdfLabel(statusFilter)}`);
+      if (statusFilter !== 'all') filters.push(`Status: ${KEHADIRAN_STATUS_LABEL[statusFilter as KehadiranStatus] ?? pdfLabel(statusFilter)}`);
       if (searchQuery.trim()) filters.push(`Pencarian: "${searchQuery.trim()}"`);
 
       const doc = await buildParticipantReportPdf({
@@ -264,20 +289,22 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
         infoLines: [`Kegiatan: ${selectedEventTitle || 'Semua Kegiatan'}`, `Filter: ${filters.length ? filters.join(', ') : 'Semua peserta'}`],
         summary: [
           ['Total Peserta', rows.length, 'Peserta sesuai filter yang diterapkan'],
-          ['Hadir', count(p => p.statusKehadiran === 'hadir'), 'Sudah hadir pada kegiatan'],
-          ['Terdaftar', count(p => p.statusKehadiran === 'terdaftar'), 'Terdaftar dan belum hadir'],
+          ['Hadir Penuh', count(p => kehadiranStatus(p) === 'penuh'), 'Hadir di semua hari kegiatan'],
+          ['Hadir Sebagian', count(p => kehadiranStatus(p) === 'sebagian'), 'Hadir di sebagian hari kegiatan'],
+          ['Belum Hadir', count(p => kehadiranStatus(p) === 'belum'), 'Belum tercatat hadir pada hari mana pun'],
+          ['Memenuhi Batas Hadir', count(p => p.statusKehadiran === 'hadir'), minHadirKeterangan],
           ['Batal', count(p => p.statusKehadiran === 'batal'), 'Membatalkan pendaftaran'],
         ],
         breakdownTitle: 'Jumlah Peserta per Kategori',
         breakdownHead: 'Kategori Peserta',
         breakdown: Array.from(byKategori.entries()).sort((a, b) => b[1] - a[1]).map(([label, c]) => ({ label, count: c })),
         tableTitle: 'Data Peserta',
-        head: ['No', 'Nama Lengkap', 'Usia', 'Kategori Peserta', 'No WhatsApp', 'Email', 'Kebutuhan Fasilitas', 'Status', 'Waktu Daftar'],
+        head: ['No', 'Nama Lengkap', 'Usia', 'Kategori Peserta', 'No WhatsApp', 'Email', 'Kebutuhan Fasilitas', 'Hadir X/N', 'Status', 'Waktu Daftar'],
         body: rows.map((p, i) => [
           String(i + 1), p.namaLengkap, p.usia ? String(p.usia) : '-', pdfLabel(p.kategoriDisabilitas), p.noWa || '-', p.email || '-',
-          (p.kebutuhanFasilitas || []).join(', ') || '-', pdfLabel(p.statusKehadiran), pdfDateTime(p.waktuDaftar),
+          (p.kebutuhanFasilitas || []).join(', ') || '-', kehadiranText(p), KEHADIRAN_STATUS_LABEL[kehadiranStatus(p)], pdfDateTime(p.waktuDaftar),
         ]),
-        columnWidths: { 0: 10, 2: 12, 7: 20, 8: 30 },
+        columnWidths: { 0: 10, 2: 12, 7: 18, 8: 24, 9: 28 },
         logoDataUrl: logo,
       });
       doc.save(participantReportFileName('Laporan_Data_Peserta_Kegiatan'));
@@ -288,6 +315,27 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
     } finally {
       setIsExportingPdf(false);
     }
+  };
+
+  const handleExportCsv = () => {
+    const rows = filteredParticipants;
+    const header = ['No', 'Nama Lengkap', 'Usia', 'Jenis Kelamin', 'Kategori Peserta', 'No WhatsApp', 'Email', 'Alamat', 'Kebutuhan Fasilitas', 'Hadir X/N', 'Status', 'Waktu Daftar'];
+    const lines = [header.map(csvCell).join(',')];
+    rows.forEach((p, i) => {
+      lines.push([
+        String(i + 1), p.namaLengkap, p.usia ? String(p.usia) : '', p.jenisKelamin || '', String(p.kategoriDisabilitas || '').replace(/_/g, ' '),
+        p.noWa, p.email || '', p.alamat || '', (p.kebutuhanFasilitas || []).join('; '),
+        kehadiranText(p), KEHADIRAN_STATUS_LABEL[kehadiranStatus(p)], p.waktuDaftar || '',
+      ].map(csvCell).join(','));
+    });
+    const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    const slug = (selectedEventTitle || 'kegiatan').replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase();
+    a.href = URL.createObjectURL(blob);
+    a.download = `laporan-peserta-${slug}-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    showNotification('success', 'Laporan data peserta berhasil diunduh (CSV)');
   };
 
   // Safe participants array and filter
@@ -305,7 +353,7 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
       (p.eventTitle && p.eventTitle.toLowerCase().includes(query));
 
     const matchesDisability = disabilityFilter === 'all' || p.kategoriDisabilitas === disabilityFilter;
-    const matchesStatus = statusFilter === 'all' || p.statusKehadiran === statusFilter;
+    const matchesStatus = statusFilter === 'all' || kehadiranStatus(p) === statusFilter;
     const matchesEvent = eventFilter === 'all' || p.eventId === eventFilter;
 
     return matchesSearch && matchesDisability && matchesStatus && matchesEvent;
@@ -317,6 +365,11 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
   const totalTerdaftar = scopedParticipants.filter(p => p.statusKehadiran === 'terdaftar').length;
   const totalBatal = scopedParticipants.filter(p => p.statusKehadiran === 'batal').length;
   const selectedEventTitle = eventFilter === 'all' ? '' : (events.find(ev => ev.id === eventFilter)?.namaKegiatan || scopedParticipants[0]?.eventTitle || 'Kegiatan');
+  // Info batas minimal hadir kegiatan yang dibuka (nilai sama untuk semua peserta kegiatan itu).
+  const kehadiranInfo = scopedParticipants.find(p => (p.totalHari ?? 0) > 0);
+  const totalHariKegiatan = kehadiranInfo?.totalHari ?? 0;
+  const minHadirKegiatan = kehadiranInfo?.minHadir ?? totalHariKegiatan;
+  const minHadirKeterangan = totalHariKegiatan > 0 ? `Hadir minimal ${minHadirKegiatan} dari ${totalHariKegiatan} hari` : 'Batas minimal hadir belum dapat dihitung';
   const selectedTpq = selectedTpqId ? tpqPrograms.find(p => String(p.id) === selectedTpqId) : undefined;
 
   const backButton = (label: string, onClick: () => void) => (
@@ -430,6 +483,13 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
             <Icon name="file_download" className="text-[18px]" />
             <span>{isExportingPdf ? 'Menyiapkan PDF...' : 'Unduh PDF Peserta'}</span>
           </button>
+          <button
+            onClick={handleExportCsv}
+            className="px-4 py-2.5 bg-surface-container hover:bg-surface-container-high text-on-surface rounded-xl text-[12px] font-semibold flex items-center gap-2 border border-outline-variant/30 transition-all cursor-pointer"
+          >
+            <Icon name="file_download" className="text-[18px]" />
+            <span>Unduh CSV Peserta</span>
+          </button>
 
           {!isMitra && (
             <button
@@ -454,7 +514,7 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
         </div>
 
         <div className="bg-surface-container-lowest p-5 rounded-xl border border-outline-variant/30 shadow-sm">
-          <span className="text-on-surface-variant text-[12px] font-medium">Hadir di Pelatihan</span>
+          <span className="text-on-surface-variant text-[12px] font-medium">Memenuhi Batas Hadir</span>
           <div className="mt-2 flex items-baseline gap-2">
             <span className="text-[26px] font-bold text-emerald-600">{totalHadir}</span>
             <span className="text-[12px] text-emerald-700 font-medium">
@@ -464,7 +524,7 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
         </div>
 
         <div className="bg-surface-container-lowest p-5 rounded-xl border border-outline-variant/30 shadow-sm">
-          <span className="text-on-surface-variant text-[12px] font-medium">Status Terdaftar</span>
+          <span className="text-on-surface-variant text-[12px] font-medium">Belum Memenuhi Batas</span>
           <div className="mt-2 flex items-baseline gap-2">
             <span className="text-[26px] font-bold text-blue-600">{totalTerdaftar}</span>
             <span className="text-[12px] text-blue-700 font-medium">
@@ -483,6 +543,29 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Batas minimal kehadiran: menentukan status Hadir dan kelulusan sertifikasi */}
+      {totalHariKegiatan > 0 && (
+        <div className="flex flex-col gap-3 rounded-2xl border border-outline-variant/30 bg-surface-container-lowest px-5 py-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+          <div className="text-[12px] text-on-surface-variant">
+            <p className="text-[13px] font-semibold text-on-surface">Batas minimal kehadiran</p>
+            Peserta dinyatakan <b>Hadir</b> dan lulus sertifikasi bila hadir minimal sebanyak ini. Kegiatan berlangsung {totalHariKegiatan} hari.
+          </div>
+          <label className="flex items-center gap-2 text-[12px] font-medium text-on-surface">
+            <span className="whitespace-nowrap">Minimal hadir</span>
+            <select
+              value={minHadirKegiatan}
+              disabled={isSavingMin}
+              onChange={e => handleChangeMinHadir(e.target.value)}
+              className="py-2 px-3 text-[12px] bg-surface-container-low border border-outline-variant/40 rounded-xl text-on-surface focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-60"
+            >
+              {Array.from({ length: totalHariKegiatan }, (_, i) => i + 1).map(n => (
+                <option key={n} value={n}>{n} dari {totalHariKegiatan} hari</option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
 
       {/* Main Table Card with Search & Filters */}
       <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 overflow-hidden shadow-sm">
@@ -532,8 +615,9 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
               className="py-2 px-3 text-[12px] bg-surface-container-low border border-outline-variant/40 rounded-xl text-on-surface focus:outline-none focus:ring-1 focus:ring-primary"
             >
               <option value="all">Semua Status Kehadiran</option>
-              <option value="terdaftar">Terdaftar</option>
-              <option value="hadir">Hadir</option>
+              <option value="penuh">Hadir Penuh</option>
+              <option value="sebagian">Hadir Sebagian</option>
+              <option value="belum">Belum Hadir</option>
               <option value="batal">Batal</option>
             </select>
 
@@ -563,7 +647,8 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
                   <th className="py-3 px-4">Event Pelatihan</th>
                   <th className="py-3 px-4">Nilai Pretest</th>
                   <th className="py-3 px-4">Kebutuhan Fasilitas</th>
-                  <th className="py-3 px-4">Status Kehadiran</th>
+                  <th className="py-3 px-4">Kehadiran</th>
+                  <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-4 text-right">Aksi</th>
                   <th className="py-3 px-4">Nilai Postest</th>
                 </tr>
@@ -616,23 +701,32 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
                         <span className="text-outline">Standar Inklusif</span>
                       )}
                     </td>
+                    <td className="py-3 px-4"><KehadiranBadge participant={p} /></td>
                     <td className="py-3 px-4">
-                      {/* Quick status toggle button */}
-                      <select
-                        value={p.statusKehadiran}
-                        onChange={e => handleQuickStatusChange(p.id, e.target.value as any)}
-                        className={`text-[11px] font-semibold py-1 px-2 rounded-lg border-0 cursor-pointer ${
-                          p.statusKehadiran === 'hadir'
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : p.statusKehadiran === 'batal'
-                            ? 'bg-red-100 text-red-800'
-                            : 'bg-blue-100 text-blue-800'
-                        }`}
-                      >
-                        <option value="terdaftar">TERDAFTAR</option>
-                        <option value="hadir">HADIR</option>
-                        <option value="batal">BATAL</option>
-                      </select>
+                      {(() => {
+                        const st = kehadiranStatus(p);
+                        const tone = st === 'penuh' ? 'bg-emerald-100 text-emerald-800'
+                          : st === 'sebagian' ? 'bg-amber-100 text-amber-800'
+                          : st === 'batal' ? 'bg-red-100 text-red-800'
+                          : 'bg-slate-100 text-slate-600';
+                        return (
+                          <div className="flex flex-col items-start gap-1">
+                            <span className={`inline-block rounded-lg px-2 py-1 text-[11px] font-semibold ${tone}`}>{KEHADIRAN_STATUS_LABEL[st]}</span>
+                            {st === 'sebagian' && (
+                              <span className="text-[10px] text-on-surface-variant">
+                                {p.statusKehadiran === 'hadir' ? 'Memenuhi' : 'Belum memenuhi'} batas minimal {p.minHadir} hari
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleQuickStatusChange(p.id, st === 'batal' ? 'terdaftar' : 'batal')}
+                              className="text-[10px] font-medium text-on-surface-variant underline-offset-2 hover:text-primary hover:underline cursor-pointer"
+                            >
+                              {st === 'batal' ? 'Aktifkan kembali' : 'Batalkan pendaftaran'}
+                            </button>
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="py-3 px-4 text-right">
                       <div className="flex items-center justify-end gap-1">
@@ -750,14 +844,13 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-on-surface-variant font-medium mb-1">Status Kehadiran</label>
+                  <label className="block text-on-surface-variant font-medium mb-1">Status Pendaftaran</label>
                   <select
-                    value={editForm.statusKehadiran}
+                    value={editForm.statusKehadiran === 'batal' ? 'batal' : 'terdaftar'}
                     onChange={e => setEditForm({ ...editForm, statusKehadiran: e.target.value as any })}
                     className="w-full px-3 py-2 bg-surface-container-low border border-outline-variant/40 rounded-lg text-on-surface focus:outline-none focus:ring-1 focus:ring-primary"
                   >
-                    <option value="terdaftar">Terdaftar</option>
-                    <option value="hadir">Hadir</option>
+                    <option value="terdaftar">Aktif (kehadiran dihitung otomatis)</option>
                     <option value="batal">Batal</option>
                   </select>
                 </div>
@@ -907,7 +1000,6 @@ export const ParticipantManagement: React.FC<ParticipantManagementProps> = ({
                     className="w-full px-3 py-2 bg-surface-container-low border border-outline-variant/40 rounded-lg text-on-surface focus:outline-none focus:ring-1 focus:ring-primary"
                   >
                     <option value="terdaftar">Terdaftar</option>
-                    <option value="hadir">Hadir Langsung</option>
                     <option value="batal">Batal</option>
                   </select>
                 </div>

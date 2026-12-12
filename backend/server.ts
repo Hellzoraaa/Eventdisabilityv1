@@ -17,7 +17,8 @@ import type {
   SystemLog
 } from '../frontend/src/types.ts';
 import { getDbPool } from './database/mysql.ts';
-import { sendWaLinkEmail, sendOtpEmail, isRealEmail } from './mailer.ts';
+import { sendWaLinkEmail, sendOtpEmail, sendCertificateEmail, isRealEmail } from './mailer.ts';
+import { buildCertificatePdf, formatRentangTanggal, formatTanggalIndonesia } from './certificate.ts';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -1946,7 +1947,85 @@ async function getParticipantById(id: string) {
      WHERE p.participant_id_string = ? LIMIT 1`,
     [id]
   );
-  return Array.isArray(rows) && rows.length ? mapDbParticipant(rows[0]) : null;
+  if (!Array.isArray(rows) || !rows.length) return null;
+  return (await enrichKehadiran(pool, [mapDbParticipant(rows[0])]))[0];
+}
+
+// ---- Kehadiran per hari ----
+// Daftar tanggal kegiatan (mulai..berakhir, maks. 31 hari). Tanpa tanggal berakhir dianggap kegiatan 1 hari.
+function eventDayList(start?: string | null, end?: string | null): string[] {
+  const s = start || '';
+  const e = end || s;
+  if (!s) return [];
+  if (!e || e < s) return [s];
+  const out: string[] = [];
+  const d = new Date(`${s}T12:00:00Z`);
+  const last = new Date(`${e}T12:00:00Z`);
+  for (let i = 0; i < 31 && d <= last; i++) { out.push(d.toISOString().slice(0, 10)); d.setUTCDate(d.getUTCDate() + 1); }
+  return out;
+}
+
+// Batas minimal hari hadir: nilai yang ditetapkan mitra, atau semua hari bila belum ditetapkan.
+function effectiveMinHadir(min: unknown, totalHari: number): number {
+  const total = Math.max(totalHari, 1);
+  const n = Number(min);
+  return Number.isInteger(n) && n >= 1 ? Math.min(n, total) : total;
+}
+
+// Menambahkan hariHadir / totalHari / minHadir / rincianKehadiran pada peserta, dan menurunkan statusKehadiran:
+// 'hadir' hanya bila jumlah hari hadir >= batas minimal. Status 'batal' tidak diubah.
+async function enrichKehadiran(pool: any, list: Participant[]): Promise<Participant[]> {
+  if (!list.length) return list;
+  const eventIds = Array.from(new Set(list.map(p => p.eventId).filter(Boolean)));
+  if (!eventIds.length) return list;
+  await ensureKehadiranSchema(pool);
+  const [evRows] = await pool.query(
+    `SELECT proposal_id_string, min_hari_hadir,
+            DATE_FORMAT(tanggal_kegiatan, '%Y-%m-%d') AS tgl_mulai, DATE_FORMAT(tanggal_berakhir_kegiatan, '%Y-%m-%d') AS tgl_selesai
+       FROM training_proposals WHERE proposal_id_string IN (?)`, [eventIds]);
+  const [attRows] = await pool.query(
+    `SELECT event_id_string, participant_id_string, DATE_FORMAT(tanggal, '%Y-%m-%d') AS tanggal, DATE_FORMAT(waktu_hadir, '%H:%i') AS jam
+       FROM event_kehadiran WHERE event_id_string IN (?)`, [eventIds]);
+  const events = new Map<string, { days: string[]; min: unknown }>();
+  for (const r of evRows as any[]) events.set(String(r.proposal_id_string), { days: eventDayList(r.tgl_mulai, r.tgl_selesai), min: r.min_hari_hadir });
+  const attended = new Map<string, Map<string, string | null>>();
+  for (const a of attRows as any[]) {
+    const key = `${a.event_id_string}|${a.participant_id_string}`;
+    if (!attended.has(key)) attended.set(key, new Map());
+    attended.get(key)!.set(a.tanggal, a.jam ?? null);
+  }
+  return list.map(p => {
+    const ev = events.get(p.eventId);
+    const mine = attended.get(`${p.eventId}|${p.id}`) ?? new Map<string, string | null>();
+    // Kegiatan tanpa tanggal: pakai tanggal yang sudah punya absensi agar data lama tetap terbaca.
+    const days = ev?.days.length ? ev.days : Array.from(mine.keys()).sort();
+    const rincianKehadiran = days.map(tanggal => ({ tanggal, hadir: mine.has(tanggal), jam: mine.get(tanggal) ?? null }));
+    const hariHadir = rincianKehadiran.filter(r => r.hadir).length;
+    const totalHari = days.length;
+    const minHadir = effectiveMinHadir(ev?.min, totalHari);
+    const memenuhi = totalHari > 0 && hariHadir >= minHadir;
+    const statusKehadiran = p.statusKehadiran === 'batal' ? 'batal' : (memenuhi ? 'hadir' : 'terdaftar');
+    return { ...p, statusKehadiran, hariHadir, totalHari, minHadir, rincianKehadiran } as Participant;
+  });
+}
+
+// Status yang seharusnya tersimpan di database untuk peserta yang sudah di-enrich.
+function derivedStatusKehadiran(p: Participant): 'terdaftar' | 'hadir' {
+  return (p.totalHari ?? 0) > 0 && (p.hariHadir ?? 0) >= (p.minHadir ?? 1) ? 'hadir' : 'terdaftar';
+}
+
+// Menyamakan participants.status_kehadiran seluruh peserta kegiatan dengan jumlah hari hadir & batas minimal.
+async function syncEventStatus(pool: any, eventId: string) {
+  const [rows] = await pool.query('SELECT * FROM participants WHERE event_id_string=?', [eventId]);
+  const dbRows = rows as any[];
+  const enriched = await enrichKehadiran(pool, dbRows.map(mapDbParticipant));
+  for (let i = 0; i < dbRows.length; i++) {
+    if (dbRows[i].status_kehadiran === 'batal') continue;
+    const want = derivedStatusKehadiran(enriched[i]);
+    if (dbRows[i].status_kehadiran !== want) {
+      await pool.query('UPDATE participants SET status_kehadiran=?, updated_at=CURRENT_TIMESTAMP WHERE participant_id_string=?', [want, dbRows[i].participant_id_string]);
+    }
+  }
 }
 
 // Validasi tanggal TPQ di server agar format dan rentang tanggal konsisten.
@@ -2991,7 +3070,8 @@ app.get('/api/participants', async (req, res) => {
     sql += ' ORDER BY p.created_at DESC, p.id DESC';
 
     const [rows] = await pool.query(sql, params);
-    return res.json({ participants: Array.isArray(rows) ? rows.map(mapDbParticipant) : [] });
+    const mapped = Array.isArray(rows) ? (rows as any[]).map(mapDbParticipant) : [];
+    return res.json({ participants: await enrichKehadiran(pool, mapped) });
   } catch (error) {
     console.error('[Participants GET] error:', error);
     return res.status(500).json({ error: 'Gagal mengambil peserta dari MySQL.' });
@@ -3092,7 +3172,9 @@ app.patch('/api/participants/:id/status', async (req, res) => {
     const participant = await getParticipantById(id);
     if (!participant) return res.status(404).json({ error: 'Peserta tidak ditemukan.' });
     if (!(await authorizeParticipantWrite(req, res, participant))) return;
-    await pool.query('UPDATE participants SET status_kehadiran=?, updated_at=CURRENT_TIMESTAMP WHERE participant_id_string=?', [status, id]);
+    // 'hadir' / 'terdaftar' tidak diset manual: ditentukan oleh jumlah hari hadir dan batas minimal kegiatan.
+    const finalStatus = status === 'batal' ? 'batal' : derivedStatusKehadiran(participant);
+    await pool.query('UPDATE participants SET status_kehadiran=?, updated_at=CURRENT_TIMESTAMP WHERE participant_id_string=?', [finalStatus, id]);
     return res.json({ success: true, participant: await getParticipantById(id) });
   } catch (error) {
     console.error('[Participants STATUS] error:', error);
@@ -3122,7 +3204,7 @@ app.put('/api/participants/:id', async (req, res) => {
         body.kategoriDisabilitas ?? current.kategoriDisabilitas,
         JSON.stringify(body.kebutuhanFasilitas !== undefined ? body.kebutuhanFasilitas : current.kebutuhanFasilitas),
         body.catatanKhusus !== undefined ? body.catatanKhusus : current.catatanKhusus,
-        body.statusKehadiran ?? current.statusKehadiran,
+        (body.statusKehadiran ?? current.statusKehadiran) === 'batal' ? 'batal' : derivedStatusKehadiran(current),
         body.jenisKelamin !== undefined ? (body.jenisKelamin || null) : (current.jenisKelamin || null),
         body.alamat !== undefined ? (body.alamat || null) : (current.alamat || null),
         body.nilaiPretest !== undefined ? (body.nilaiPretest === '' || body.nilaiPretest === null ? null : Number(body.nilaiPretest)) : (current.nilaiPretest ?? null),
@@ -3553,7 +3635,7 @@ app.get('/api/reports/summary', async (req, res) => {
        FROM participants p LEFT JOIN training_proposals tp ON tp.proposal_id_string=p.event_id_string
        ORDER BY p.created_at DESC`
     );
-    const reportParticipants = Array.isArray(participantsRows) ? participantsRows.map(mapDbParticipant) : [];
+    const reportParticipants = await enrichKehadiran(pool, Array.isArray(participantsRows) ? (participantsRows as any[]).map(mapDbParticipant) : []);
 
     const [eventsRows] = await pool.query(
       `SELECT tp.*, u.name AS mitraName, u.organization_name AS mitraOrg
@@ -3577,6 +3659,7 @@ app.get('/api/reports/summary', async (req, res) => {
       terverifikasi: reportParticipants.filter(p => p.kebutuhanFasilitas.length > 0 || Boolean(p.noWa)).length,
       assessment: reportParticipants.filter(p => p.statusKehadiran !== 'batal').length,
       pelatihanAktif: reportParticipants.filter(p => p.statusKehadiran === 'terdaftar' || p.statusKehadiran === 'hadir').length,
+      // Lulus = jumlah hari hadir memenuhi batas minimal kegiatan (statusKehadiran 'hadir' diturunkan dari itu).
       lulusSertifikasi: reportParticipants.filter(p => p.statusKehadiran === 'hadir').length,
     };
 
@@ -5048,13 +5131,15 @@ app.get('/api/evaluasi/hasil/:eventId', async (req, res) => {
 // ---- Daftar Hadir Pelatihan ----
 // Mitra/Super Admin membuat link absensi per kegiatan (#hadir/<token>). Peserta membuka link, memasukkan email yang
 // terdaftar di kegiatan, lalu kehadirannya tercatat per hari. Daftar hadir di dashboard dibaca dari tabel yang sama,
-// sehingga otomatis berubah begitu peserta mengisi kehadiran. Status peserta (participants.status_kehadiran) ikut
-// menjadi 'hadir' pada absensi pertama.
+// sehingga otomatis berubah begitu peserta mengisi kehadiran. Status peserta (participants.status_kehadiran) menjadi
+// 'hadir' hanya bila jumlah hari hadir memenuhi batas minimal kegiatan (training_proposals.min_hari_hadir; default semua hari).
 let kehadiranReady = false;
 async function ensureKehadiranSchema(pool: any) {
   if (kehadiranReady) return;
   const [cols] = await pool.query("SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='training_proposals' AND COLUMN_NAME='attendance_token'");
   if (!Number((cols as any[])[0]?.n)) await pool.query('ALTER TABLE training_proposals ADD COLUMN attendance_token VARCHAR(80) NULL');
+  // Batas minimal hari hadir per kegiatan (NULL = peserta harus hadir di semua hari).
+  await ensureColumn(pool, 'training_proposals', 'min_hari_hadir', 'int NULL');
   await pool.query(`CREATE TABLE IF NOT EXISTS event_kehadiran (
     id bigint unsigned NOT NULL AUTO_INCREMENT,
     event_id_string varchar(50) NOT NULL,
@@ -5151,6 +5236,24 @@ app.get('/api/events/:id/daftar-hadir', async (req, res) => {
   } catch (e) { console.error('[Daftar hadir GET]', e); return res.status(500).json({ error: 'Gagal memuat daftar hadir.' }); }
 });
 
+// Batas minimal hari hadir kegiatan. minHari = null mengembalikan ke default (hadir di semua hari).
+app.patch('/api/events/:id/min-kehadiran', async (req, res) => {
+  try {
+    const ctx = await getOwnedEventForAttendance(req, res, String(req.params.id)); if (!ctx) return;
+    const { pool, ev } = ctx;
+    const total = Math.max(eventDayList(ev.tgl_mulai, ev.tgl_selesai).length, 1);
+    const raw = req.body?.minHari;
+    let value: number | null = null;
+    if (raw !== null && raw !== undefined && raw !== '') {
+      value = Number(raw);
+      if (!Number.isInteger(value) || value < 1 || value > total) return res.status(400).json({ error: `Batas minimal hadir harus berupa angka 1 sampai ${total} hari.` });
+    }
+    await pool.query('UPDATE training_proposals SET min_hari_hadir=? WHERE proposal_id_string=?', [value, ev.proposal_id_string]);
+    await syncEventStatus(pool, ev.proposal_id_string);
+    return res.json({ success: true, minHari: value ?? total, totalHari: total });
+  } catch (e) { console.error('[Min kehadiran]', e); return res.status(500).json({ error: 'Gagal menyimpan batas minimal kehadiran.' }); }
+});
+
 // Penyesuaian manual oleh mitra/admin (mis. peserta tanpa email atau lupa mengisi).
 app.post('/api/events/:id/daftar-hadir/manual', async (req, res) => {
   try {
@@ -5163,12 +5266,11 @@ app.post('/api/events/:id/daftar-hadir/manual', async (req, res) => {
     if (!(pRows as any[]).length) return res.status(404).json({ error: 'Peserta tidak ditemukan pada kegiatan ini.' });
     if (hadir) {
       await pool.query("INSERT IGNORE INTO event_kehadiran (event_id_string, participant_id_string, tanggal, sumber) VALUES (?,?,?, 'manual')", [ev.proposal_id_string, participantId, tanggal]);
-      await pool.query("UPDATE participants SET status_kehadiran='hadir', updated_at=CURRENT_TIMESTAMP WHERE participant_id_string=?", [participantId]);
     } else {
       await pool.query('DELETE FROM event_kehadiran WHERE event_id_string=? AND participant_id_string=? AND tanggal=?', [ev.proposal_id_string, participantId, tanggal]);
-      const [left] = await pool.query('SELECT COUNT(*) AS n FROM event_kehadiran WHERE event_id_string=? AND participant_id_string=?', [ev.proposal_id_string, participantId]);
-      if (!Number((left as any[])[0]?.n)) await pool.query("UPDATE participants SET status_kehadiran='terdaftar', updated_at=CURRENT_TIMESTAMP WHERE participant_id_string=? AND status_kehadiran='hadir'", [participantId]);
     }
+    // Status hadir mengikuti jumlah hari hadir & batas minimal, bukan lagi "pernah absen sekali".
+    await syncEventStatus(pool, ev.proposal_id_string);
     return res.json({ success: true });
   } catch (e) { console.error('[Daftar hadir manual]', e); return res.status(500).json({ error: 'Gagal memperbarui kehadiran.' }); }
 });
@@ -5211,9 +5313,358 @@ app.post('/api/hadir/:token', async (req, res) => {
     const p = (rows as any[])[0];
     if (!p) return res.status(404).json({ error: 'Email ini tidak terdaftar pada kegiatan tersebut. Gunakan email yang sama saat mendaftar.' });
     const [ins] = await pool.query("INSERT IGNORE INTO event_kehadiran (event_id_string, participant_id_string, tanggal, sumber) VALUES (?,?,?, 'link')", [ev.proposal_id_string, p.participant_id_string, today]);
-    await pool.query("UPDATE participants SET status_kehadiran='hadir', updated_at=CURRENT_TIMESTAMP WHERE participant_id_string=?", [p.participant_id_string]);
+    await syncEventStatus(pool, ev.proposal_id_string);
     return res.status(201).json({ success: true, sudahAbsen: !(ins as any).affectedRows, nama: p.nama_lengkap, namaKegiatan: ev.nama_kegiatan, tanggal: today });
   } catch (e) { console.error('[Hadir POST]', e); return res.status(500).json({ error: 'Gagal mencatat kehadiran. Coba lagi.' }); }
+});
+
+// ======================== SERTIFIKASI KEGIATAN & PEMBELAJARAN ========================
+// Khusus Super Admin. Kartu kegiatan/pembelajaran yang sudah selesai -> sistem menyortir peserta yang memenuhi syarat ->
+// sertifikat PDF dibuat otomatis dan dikirim lewat email (Gmail yang sama dengan email link grup WhatsApp).
+//   - Kegiatan (event)      : syarat kehadiran mengikuti "min hari hadir" di Daftar Hadir; postest & evaluasi bisa diwajibkan.
+//   - Pembelajaran (TPQ)    : belum ada sistem absensi, jadi syaratnya hanya punya email asli; Super Admin bisa menyaring manual.
+type CertKind = 'event' | 'tpq';
+const parseCertKind = (v: unknown): CertKind | null => (v === 'event' || v === 'tpq' ? v : null);
+let certificateSchemaReady = false;
+async function ensureCertificateSchema(pool: any) {
+  if (certificateSchemaReady) return;
+  await pool.query(`CREATE TABLE IF NOT EXISTS certificate_settings (
+    id bigint unsigned NOT NULL AUTO_INCREMENT,
+    kind enum('event','tpq') NOT NULL,
+    activity_id_string varchar(80) NOT NULL,
+    penandatangan varchar(150) NOT NULL DEFAULT '',
+    jabatan varchar(150) NOT NULL DEFAULT '',
+    kota varchar(100) NOT NULL DEFAULT '',
+    require_hadir tinyint(1) NOT NULL DEFAULT 1,
+    require_postest tinyint(1) NOT NULL DEFAULT 0,
+    require_evaluasi tinyint(1) NOT NULL DEFAULT 0,
+    updated_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_cert_settings (kind, activity_id_string)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS certificates (
+    id bigint unsigned NOT NULL AUTO_INCREMENT,
+    kind enum('event','tpq') NOT NULL,
+    activity_id_string varchar(80) NOT NULL,
+    participant_id_string varchar(80) NOT NULL,
+    nama varchar(255) NOT NULL,
+    email varchar(255) NOT NULL,
+    nomor varchar(60) NOT NULL DEFAULT '',
+    status enum('antrean','terkirim','gagal') NOT NULL DEFAULT 'antrean',
+    error_message varchar(500) DEFAULT NULL,
+    sent_at timestamp NULL DEFAULT NULL,
+    created_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_certificate (kind, activity_id_string, participant_id_string),
+    KEY idx_cert_activity (kind, activity_id_string, status)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  for (const ddl of [
+    "ALTER TABLE certificate_settings ADD COLUMN sasaran varchar(255) NOT NULL DEFAULT ''",
+    "ALTER TABLE certificate_settings ADD COLUMN materi text NULL",
+  ]) { try { await pool.query(ddl); } catch (e: any) { if (e?.code !== 'ER_DUP_FIELDNAME') throw e; } }
+  certificateSchemaReady = true;
+}
+
+const certSending = new Set<string>(); // "kind:id" yang sedang dikirim di latar belakang
+const certKey = (kind: CertKind, id: string) => `${kind}:${id}`;
+
+interface CertActivity {
+  kind: CertKind; id: string; nama: string; status: string;
+  mulai: string; selesai: string; penyelenggara: string; logo: string | null; selesaiBerlangsung: boolean;
+  lokasi: string;
+}
+
+async function loadCertActivity(pool: any, kind: CertKind, id: string): Promise<CertActivity | null> {
+  const [rows] = kind === 'event'
+    ? await pool.query(
+        `SELECT tp.proposal_id_string AS id, tp.nama_kegiatan AS nama, tp.status,
+                DATE_FORMAT(tp.tanggal_kegiatan, '%Y-%m-%d') AS mulai, DATE_FORMAT(tp.tanggal_berakhir_kegiatan, '%Y-%m-%d') AS selesai,
+                tp.lokasi_dan_alamat AS lokasi, u.organization_name AS org, u.name AS uname, u.organization_logo AS logo
+           FROM training_proposals tp LEFT JOIN users u ON u.id = tp.mitra_id OR u.user_id_string = tp.mitra_id_string
+          WHERE tp.proposal_id_string=? LIMIT 1`, [id])
+    : await pool.query(
+        `SELECT tp.program_id_string AS id, tp.nama_program AS nama, tp.status,
+                DATE_FORMAT(tp.tanggal_mulai, '%Y-%m-%d') AS mulai, DATE_FORMAT(tp.tanggal_selesai, '%Y-%m-%d') AS selesai,
+                u.organization_name AS org, u.name AS uname, u.organization_logo AS logo
+           FROM tpq_programs tp LEFT JOIN users u ON u.id = tp.mitra_id OR u.user_id_string = tp.mitra_id_string
+          WHERE tp.program_id_string=? LIMIT 1`, [id]);
+  const r = (rows as any[])[0];
+  if (!r) return null;
+  const mulai = String(r.mulai ?? ''); const selesai = String(r.selesai || r.mulai || '');
+  return {
+    kind, id: String(r.id), nama: String(r.nama ?? ''), status: String(r.status ?? ''),
+    mulai, selesai, penyelenggara: String(r.org || r.uname || ''), logo: r.logo ? String(r.logo) : null,
+    lokasi: kind === 'event' ? String(r.lokasi ?? '').split('\n')[0].trim() : '',
+    // "Selesai" = hari terakhir kegiatan sudah lewat (tanggal WIB). Tanpa tanggal sama sekali dianggap belum selesai.
+    selesaiBerlangsung: !!selesai && selesai < todayWib(),
+  };
+}
+
+async function loadCertSettings(pool: any, kind: CertKind, id: string) {
+  const [rows] = await pool.query('SELECT * FROM certificate_settings WHERE kind=? AND activity_id_string=? LIMIT 1', [kind, id]);
+  const r = (rows as any[])[0];
+  return {
+    penandatangan: String(r?.penandatangan ?? ''), jabatan: String(r?.jabatan ?? ''), kota: String(r?.kota ?? ''),
+    sasaran: String(r?.sasaran ?? ''), materi: String(r?.materi ?? ''),
+    requireHadir: r ? Boolean(Number(r.require_hadir)) : true,
+    requirePostest: r ? Boolean(Number(r.require_postest)) : false,
+    requireEvaluasi: r ? Boolean(Number(r.require_evaluasi)) : false,
+  };
+}
+type CertSettings = Awaited<ReturnType<typeof loadCertSettings>>;
+
+// Peserta + hasil penyortiran. eligible = memenuhi semua syarat yang dipilih DAN punya email asli.
+async function buildCertParticipants(pool: any, act: CertActivity, st: CertSettings) {
+  const [certRows] = await pool.query('SELECT participant_id_string, nomor, status, error_message, sent_at FROM certificates WHERE kind=? AND activity_id_string=?', [act.kind, act.id]);
+  const certMap = new Map<string, any>((certRows as any[]).map(c => [String(c.participant_id_string), c]));
+  const certOf = (pid: string) => {
+    const c = certMap.get(pid);
+    return c ? { status: c.status as 'antrean' | 'terkirim' | 'gagal', nomor: String(c.nomor || ''), error: c.error_message || '', sentAt: c.sent_at ? new Date(c.sent_at).toISOString() : '' } : null;
+  };
+
+  if (act.kind === 'tpq') {
+    await ensureTpqGenderColumn(pool);
+    const [rows] = await pool.query('SELECT registration_id_string, nama_lengkap, email, no_wa, kategori_disabilitas FROM tpq_registrations WHERE program_id_string=? ORDER BY nama_lengkap ASC', [act.id]);
+    return (rows as any[]).map(r => {
+      const email = String(r.email ?? '').trim(); const hasEmail = isRealEmail(email);
+      return {
+        id: String(r.registration_id_string), nama: String(r.nama_lengkap ?? ''), email, noWa: String(r.no_wa ?? ''), kategori: String(r.kategori_disabilitas ?? ''),
+        hasEmail, hariHadir: null as number | null, totalHari: null as number | null, minHadir: null as number | null,
+        memenuhiHadir: null as boolean | null, postest: null as boolean | null, nilaiPostest: null as number | null, evaluasi: null as boolean | null,
+        eligible: hasEmail, alasan: hasEmail ? [] as string[] : ['Email tidak tersedia / tidak valid'], certificate: certOf(String(r.registration_id_string)),
+      };
+    });
+  }
+
+  const [rows] = await pool.query("SELECT * FROM participants WHERE event_id_string=? AND status_kehadiran <> 'batal' ORDER BY nama_lengkap ASC", [act.id]);
+  const list = await enrichKehadiran(pool, (rows as any[]).map(mapDbParticipant));
+  const [evalRows] = await pool.query("SELECT DISTINCT LOWER(TRIM(email)) AS email FROM evaluasi_respon WHERE event_id_string=? AND jenis='kegiatan'", [act.id]);
+  const evalSet = new Set((evalRows as any[]).map(r => String(r.email)));
+  return list.map(p => {
+    const email = String(p.email ?? '').trim(); const hasEmail = isRealEmail(email);
+    const memenuhiHadir = (p.totalHari ?? 0) > 0 && (p.hariHadir ?? 0) >= (p.minHadir ?? 1);
+    const postest = p.nilaiPostest != null; const evaluasi = evalSet.has(email.toLowerCase());
+    const alasan: string[] = [];
+    if (!hasEmail) alasan.push('Email tidak tersedia / tidak valid');
+    if (st.requireHadir && !memenuhiHadir) alasan.push(`Kehadiran ${p.hariHadir ?? 0}/${p.minHadir ?? 0} hari (belum memenuhi batas)`);
+    if (st.requirePostest && !postest) alasan.push('Belum mengerjakan postest');
+    if (st.requireEvaluasi && !evaluasi) alasan.push('Belum mengisi evaluasi kegiatan');
+    return {
+      id: p.id, nama: p.namaLengkap, email, noWa: p.noWa, kategori: p.kategoriDisabilitas,
+      hasEmail, hariHadir: p.hariHadir ?? 0, totalHari: p.totalHari ?? 0, minHadir: p.minHadir ?? 0,
+      memenuhiHadir, postest, nilaiPostest: p.nilaiPostest ?? null, evaluasi,
+      eligible: alasan.length === 0, alasan, certificate: certOf(p.id),
+    };
+  });
+}
+
+async function certAppBranding(pool: any) {
+  try {
+    const [rows] = await pool.query("SELECT application_name, logo FROM application_settings WHERE setting_key='global_config' LIMIT 1");
+    const r = (rows as any[])[0];
+    return { appName: String(r?.application_name || "Event For Disability to Qur'an"), appLogo: r?.logo ? String(r.logo) : null };
+  } catch { return { appName: "Event For Disability to Qur'an", appLogo: null }; }
+}
+
+const certNomor = (kind: CertKind, rowId: number) => `${String(rowId).padStart(4, '0')}/SERT/${kind === 'event' ? 'KEG' : 'PBL'}/${todayWib().slice(0, 4)}`;
+
+/** Satu materi per baris: "Judul materi | 2" (angka = jam pelajaran, default 2). */
+function parseCertMateri(text: string): { judul: string; jp: number }[] {
+  return String(text ?? '').split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(l => {
+    const m = l.match(/^(.*?)\s*[|;]\s*(\d+(?:[.,]\d+)?)\s*(?:JP)?$/i);
+    return m ? { judul: m[1].trim(), jp: Number(m[2].replace(',', '.')) } : { judul: l.replace(/^\d+[.)]\s*/, ''), jp: 2 };
+  }).filter(m => m.judul);
+}
+
+async function certPdfFor(pool: any, act: CertActivity, st: CertSettings, nama: string, nomor: string) {
+  const brand = await certAppBranding(pool);
+  const usable = (s: string | null) => !!s && /^data:image\/(png|jpe?g);base64,/i.test(s);
+  return buildCertificatePdf({
+    nomor, namaPeserta: nama, jenis: act.kind === 'event' ? 'kegiatan' : 'pembelajaran',
+    namaKegiatan: act.nama, penyelenggara: act.penyelenggara || brand.appName,
+    tanggalText: formatRentangTanggal(act.mulai, act.selesai), kota: st.kota, tanggalTerbit: formatTanggalIndonesia(todayWib()),
+    penandatangan: st.penandatangan, jabatan: st.jabatan, namaAplikasi: brand.appName, lokasi: act.lokasi,
+    sasaran: st.sasaran, materi: parseCertMateri(st.materi),
+    logoDataUrl: usable(act.logo) ? act.logo : (usable(brand.appLogo) ? brand.appLogo : null),
+  });
+}
+
+// Daftar kartu (kegiatan + pembelajaran yang disetujui).
+app.get('/api/certificates/activities', async (req, res) => {
+  try {
+    const user = await requireSuperadminOnly(req, res); if (!user) return;
+    const pool = await getPool(); await ensureCertificateSchema(pool);
+    const [ev] = await pool.query(
+      `SELECT proposal_id_string AS id, nama_kegiatan AS nama, DATE_FORMAT(tanggal_kegiatan, '%Y-%m-%d') AS mulai,
+              DATE_FORMAT(tanggal_berakhir_kegiatan, '%Y-%m-%d') AS selesai, mitra_id_string
+         FROM training_proposals WHERE status='disetujui'`);
+    const [tq] = await pool.query(
+      `SELECT program_id_string AS id, nama_program AS nama, DATE_FORMAT(tanggal_mulai, '%Y-%m-%d') AS mulai,
+              DATE_FORMAT(tanggal_selesai, '%Y-%m-%d') AS selesai, mitra_id_string
+         FROM tpq_programs WHERE status='disetujui'`);
+    const [orgs] = await pool.query("SELECT user_id_string, organization_name, name FROM users WHERE role='mitra'");
+    const orgMap = new Map<string, string>((orgs as any[]).map(o => [String(o.user_id_string), String(o.organization_name || o.name || '')]));
+    const [pc] = await pool.query("SELECT event_id_string AS id, COUNT(*) AS n FROM participants WHERE status_kehadiran <> 'batal' GROUP BY event_id_string");
+    const [tc] = await pool.query('SELECT program_id_string AS id, COUNT(*) AS n FROM tpq_registrations GROUP BY program_id_string');
+    const [cs] = await pool.query("SELECT kind, activity_id_string AS id, SUM(status='terkirim') AS sent, SUM(status='gagal') AS failed, SUM(status='antrean') AS queued FROM certificates GROUP BY kind, activity_id_string");
+    const pMap = new Map<string, number>((pc as any[]).map(r => [`event:${r.id}`, Number(r.n)]));
+    for (const r of tc as any[]) pMap.set(`tpq:${r.id}`, Number(r.n));
+    const cMap = new Map<string, any>((cs as any[]).map(r => [`${r.kind}:${r.id}`, r]));
+    const today = todayWib();
+    const toCard = (kind: CertKind) => (r: any) => {
+      const mulai = String(r.mulai ?? ''); const selesai = String(r.selesai || r.mulai || '');
+      const c = cMap.get(`${kind}:${r.id}`);
+      return {
+        kind, id: String(r.id), nama: String(r.nama ?? ''), penyelenggara: orgMap.get(String(r.mitra_id_string ?? '')) ?? '',
+        tanggalMulai: mulai, tanggalSelesai: selesai, selesai: !!selesai && selesai < today,
+        jumlahPeserta: pMap.get(`${kind}:${r.id}`) ?? 0,
+        terkirim: Number(c?.sent ?? 0), gagal: Number(c?.failed ?? 0), antrean: Number(c?.queued ?? 0),
+      };
+    };
+    const activities = [...(ev as any[]).map(toCard('event')), ...(tq as any[]).map(toCard('tpq'))]
+      .sort((a, b) => Number(b.selesai) - Number(a.selesai) || (b.tanggalSelesai || '').localeCompare(a.tanggalSelesai || ''));
+    return res.json({ activities, hariIni: today });
+  } catch (e) { console.error('[Sertifikat activities]', e); return res.status(500).json({ error: 'Gagal memuat daftar kegiatan dan pembelajaran.' }); }
+});
+
+// Detail satu kartu: pengaturan + peserta yang sudah disortir.
+app.get('/api/certificates/:kind/:id', async (req, res) => {
+  try {
+    const user = await requireSuperadminOnly(req, res); if (!user) return;
+    const kind = parseCertKind(req.params.kind); if (!kind) return res.status(400).json({ error: 'Jenis tidak valid.' });
+    const pool = await getPool(); await ensureCertificateSchema(pool);
+    const act = await loadCertActivity(pool, kind, String(req.params.id));
+    if (!act) return res.status(404).json({ error: 'Data tidak ditemukan.' });
+    // Antrean yang macet (server sempat restart) dibuka kembali sebagai "gagal" supaya bisa dikirim ulang.
+    if (!certSending.has(certKey(kind, act.id))) {
+      await pool.query("UPDATE certificates SET status='gagal', error_message='Pengiriman terhenti sebelum selesai. Silakan kirim ulang.' WHERE kind=? AND activity_id_string=? AND status='antrean' AND updated_at < (NOW() - INTERVAL 10 MINUTE)", [kind, act.id]);
+    }
+    const settings = await loadCertSettings(pool, kind, act.id);
+    const participants = await buildCertParticipants(pool, act, settings);
+    return res.json({
+      activity: { kind: act.kind, id: act.id, nama: act.nama, penyelenggara: act.penyelenggara, tanggalMulai: act.mulai, tanggalSelesai: act.selesai, selesai: act.selesaiBerlangsung, disetujui: act.status === 'disetujui' },
+      settings, participants, sedangMengirim: certSending.has(certKey(kind, act.id)),
+      punyaAbsensi: kind === 'event',
+    });
+  } catch (e) { console.error('[Sertifikat detail]', e); return res.status(500).json({ error: 'Gagal memuat data sertifikasi.' }); }
+});
+
+const cleanText = (v: unknown, max: number) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+
+async function saveCertSettings(pool: any, kind: CertKind, id: string, body: any) {
+  const penandatangan = cleanText(body?.penandatangan, 150), jabatan = cleanText(body?.jabatan, 150), kota = cleanText(body?.kota, 100);
+  const flag = (v: unknown, d: boolean) => (v === undefined ? d : v ? 1 : 0);
+  const cur = await loadCertSettings(pool, kind, id);
+  const sasaran = body?.sasaran === undefined ? cur.sasaran : cleanText(body.sasaran, 255);
+  const materi = body?.materi === undefined ? cur.materi
+    : String(body.materi ?? '').split(/\r?\n/).map((l: string) => l.replace(/[ \t]+/g, ' ').trim()).filter(Boolean).join('\n').slice(0, 3000);
+  await pool.query(
+    `INSERT INTO certificate_settings (kind, activity_id_string, penandatangan, jabatan, kota, sasaran, materi, require_hadir, require_postest, require_evaluasi)
+     VALUES (?,?,?,?,?,?,?,?,?,?)
+     ON DUPLICATE KEY UPDATE penandatangan=VALUES(penandatangan), jabatan=VALUES(jabatan), kota=VALUES(kota), sasaran=VALUES(sasaran), materi=VALUES(materi),
+       require_hadir=VALUES(require_hadir), require_postest=VALUES(require_postest), require_evaluasi=VALUES(require_evaluasi)`,
+    [kind, id, penandatangan, jabatan, kota, sasaran, materi, flag(body?.requireHadir, cur.requireHadir), kind === 'event' ? flag(body?.requirePostest, cur.requirePostest) : 0, kind === 'event' ? flag(body?.requireEvaluasi, cur.requireEvaluasi) : 0]);
+  return loadCertSettings(pool, kind, id);
+}
+
+app.put('/api/certificates/:kind/:id/settings', async (req, res) => {
+  try {
+    const user = await requireSuperadminOnly(req, res); if (!user) return;
+    const kind = parseCertKind(req.params.kind); if (!kind) return res.status(400).json({ error: 'Jenis tidak valid.' });
+    const pool = await getPool(); await ensureCertificateSchema(pool);
+    const act = await loadCertActivity(pool, kind, String(req.params.id));
+    if (!act) return res.status(404).json({ error: 'Data tidak ditemukan.' });
+    return res.json({ settings: await saveCertSettings(pool, kind, act.id, req.body) });
+  } catch (e) { console.error('[Sertifikat settings]', e); return res.status(500).json({ error: 'Gagal menyimpan pengaturan sertifikat.' }); }
+});
+
+// Pratinjau PDF (nama contoh) dengan pengaturan yang tersimpan.
+app.get('/api/certificates/:kind/:id/preview', async (req, res) => {
+  try {
+    const user = await requireSuperadminOnly(req, res); if (!user) return;
+    const kind = parseCertKind(req.params.kind); if (!kind) return res.status(400).json({ error: 'Jenis tidak valid.' });
+    const pool = await getPool(); await ensureCertificateSchema(pool);
+    const act = await loadCertActivity(pool, kind, String(req.params.id));
+    if (!act) return res.status(404).json({ error: 'Data tidak ditemukan.' });
+    const settings = await loadCertSettings(pool, kind, act.id);
+    const nama = cleanText(req.query.nama, 80) || 'Nama Peserta';
+    const pdf = await certPdfFor(pool, act, settings, nama, certNomor(kind, 0));
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline; filename="pratinjau-sertifikat.pdf"');
+    return res.send(pdf);
+  } catch (e) { console.error('[Sertifikat preview]', e); return res.status(500).json({ error: 'Gagal membuat pratinjau sertifikat.' }); }
+});
+
+// Kirim sertifikat. Server menyortir ulang peserta sendiri; daftar dari browser hanya mempersempit pilihan.
+app.post('/api/certificates/:kind/:id/send', async (req, res) => {
+  try {
+    const user = await requireSuperadminOnly(req, res); if (!user) return;
+    const kind = parseCertKind(req.params.kind); if (!kind) return res.status(400).json({ error: 'Jenis tidak valid.' });
+    const pool = await getPool(); await ensureCertificateSchema(pool);
+    const act = await loadCertActivity(pool, kind, String(req.params.id));
+    if (!act) return res.status(404).json({ error: 'Data tidak ditemukan.' });
+    if (act.status !== 'disetujui') return res.status(409).json({ error: 'Sertifikat hanya dapat dikirim untuk yang sudah disetujui.' });
+    if (!act.selesaiBerlangsung) return res.status(409).json({ error: `Belum selesai. Sertifikat baru dapat dikirim setelah ${kind === 'event' ? 'kegiatan' : 'pembelajaran'} berakhir${act.selesai ? ` (${formatTanggalIndonesia(act.selesai)})` : ''}.` });
+    const key = certKey(kind, act.id);
+    if (certSending.has(key)) return res.status(409).json({ error: 'Pengiriman untuk kartu ini masih berjalan. Tunggu sampai selesai.' });
+
+    // Pengaturan dari form ikut disimpan sekalian, lalu dipakai untuk penyortiran & isi sertifikat.
+    const settings = req.body?.settings ? await saveCertSettings(pool, kind, act.id, req.body.settings) : await loadCertSettings(pool, kind, act.id);
+    if (!settings.penandatangan) return res.status(400).json({ error: 'Nama penandatangan wajib diisi sebelum mengirim sertifikat.' });
+
+    const all = await buildCertParticipants(pool, act, settings);
+    const only = Array.isArray(req.body?.participantIds) ? new Set<string>(req.body.participantIds.map(String)) : null;
+    const ulang = req.body?.ulang === true; // izinkan kirim ulang yang sudah "terkirim"
+    const chosen = all.filter(p => p.eligible && (!only || only.has(p.id)));
+    const targets = chosen.filter(p => p.certificate?.status !== 'antrean' && (ulang || p.certificate?.status !== 'terkirim'));
+    if (!targets.length) {
+      return res.status(400).json({ error: chosen.length ? 'Semua peserta yang dipilih sudah menerima sertifikat.' : 'Tidak ada peserta yang memenuhi syarat untuk dikirimi sertifikat.' });
+    }
+
+    // Siapkan baris + nomor sertifikat (nomor tetap sama kalau dikirim ulang).
+    const jobs: { pid: string; nama: string; email: string; nomor: string }[] = [];
+    for (const p of targets) {
+      await pool.query(
+        `INSERT INTO certificates (kind, activity_id_string, participant_id_string, nama, email, status) VALUES (?,?,?,?,?, 'antrean')
+         ON DUPLICATE KEY UPDATE nama=VALUES(nama), email=VALUES(email), status='antrean', error_message=NULL`,
+        [kind, act.id, p.id, p.nama, p.email]);
+      const [r] = await pool.query('SELECT id, nomor FROM certificates WHERE kind=? AND activity_id_string=? AND participant_id_string=? LIMIT 1', [kind, act.id, p.id]);
+      const row = (r as any[])[0];
+      let nomor = String(row.nomor || '');
+      if (!nomor) { nomor = certNomor(kind, Number(row.id)); await pool.query('UPDATE certificates SET nomor=? WHERE id=?', [nomor, row.id]); }
+      jobs.push({ pid: p.id, nama: p.nama, email: p.email, nomor });
+    }
+
+    certSending.add(key);
+    void addSystemLog(user.name, user.role, 'Kirim Sertifikat', 'Sertifikasi', `Mengirim ${jobs.length} sertifikat untuk ${kind === 'event' ? 'kegiatan' : 'pembelajaran'} "${act.nama}".`, 'info');
+    res.json({ success: true, antrean: jobs.length, dilewati: chosen.length - targets.length });
+
+    // Latar belakang: satu per satu dengan jeda agar aman dari batas kirim Gmail.
+    let ok = 0, gagal = 0;
+    try {
+      for (const j of jobs) {
+        try {
+          const pdf = await certPdfFor(pool, act, settings, j.nama, j.nomor);
+          await sendCertificateEmail({ to: j.email, nama: j.nama, namaKegiatan: act.nama, jenis: kind === 'event' ? 'kegiatan' : 'pembelajaran', nomor: j.nomor, pdf });
+          await pool.query("UPDATE certificates SET status='terkirim', error_message=NULL, sent_at=CURRENT_TIMESTAMP WHERE kind=? AND activity_id_string=? AND participant_id_string=?", [kind, act.id, j.pid]);
+          ok++;
+        } catch (mailErr) {
+          gagal++;
+          console.error('[Sertifikat] Gagal kirim ke', j.email, mailErr);
+          const msg = (mailErr instanceof Error ? mailErr.message : String(mailErr)).slice(0, 480);
+          await pool.query("UPDATE certificates SET status='gagal', error_message=? WHERE kind=? AND activity_id_string=? AND participant_id_string=?", [msg, kind, act.id, j.pid]).catch(() => {});
+        }
+        await new Promise(resolve => setTimeout(resolve, 1500));
+      }
+    } finally {
+      certSending.delete(key);
+      void addSystemLog(user.name, user.role, 'Selesai Kirim Sertifikat', 'Sertifikasi', `"${act.nama}": ${ok} terkirim, ${gagal} gagal.`, gagal ? 'warning' : 'success');
+    }
+  } catch (e) {
+    console.error('[Sertifikat send]', e);
+    if (!res.headersSent) res.status(500).json({ error: 'Gagal memproses pengiriman sertifikat.' });
+  }
 });
 
 // ---- Kosakata Isyarat Keislaman (publik dibaca, hanya Super Admin yang mengelola) ----
@@ -5353,6 +5804,7 @@ async function startServer() {
       await ensureSiteVisitsTable(await getPool());
       await ensureVisitorTables(await getPool());
       await ensureContactTables();
+      await ensureCertificateSchema(await getPool());
       console.log('[MySQL] Database siap dan tersinkronisasi.');
     } catch (err) {
       console.error('[MySQL] Koneksi database gagal:', err);
