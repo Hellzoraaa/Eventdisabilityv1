@@ -6095,7 +6095,7 @@ import path from 'path';
 
 const MITRA_FORM_CANDIDATES = [
   path.resolve(process.cwd(), 'assets/mitra-form'),
-  path.resolve(process.cwd(), 'backend/assets/mitra-form'),
+  path.resolve(process.cwd(), './backend/assets/mitra-form'),
 ];
 
 const MITRA_FORM_DIR = MITRA_FORM_CANDIDATES.find(
