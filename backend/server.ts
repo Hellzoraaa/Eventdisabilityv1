@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import express from 'express';
-import path from 'path';
+import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import bcrypt from 'bcryptjs';
@@ -6090,31 +6092,38 @@ app.delete('/api/kosakata-isyarat/:id', async (req, res) => {
 //    Saat fitur Super Admin dibuat nanti, cukup simpan template baru ke folder yang sama / pindahkan ke tabel.
 //  - Pengajuan disimpan di tabel mitra_registrations dengan status awal 'menunggu_verifikasi'.
 //    Persetujuan/penolakan oleh Super Admin belum dikerjakan pada tahap ini.
-import fs from 'fs';
-import path from 'path';
+// Lokasi formulir dibuat relatif terhadap file server yang sedang dijalankan,
+// bukan hanya process.cwd(), karena cwd dapat berbeda antara lokal, Docker, dan VPS.
+const MITRA_FORM_FILENAME = 'Formulir_Pendaftaran_Mitra_Eventdisability.docx';
+const MITRA_SERVER_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 const MITRA_FORM_CANDIDATES = [
+  path.resolve(MITRA_SERVER_DIR, 'assets/mitra-form'),
+  path.resolve(MITRA_SERVER_DIR, '../assets/mitra-form'),
   path.resolve(process.cwd(), 'assets/mitra-form'),
-  path.resolve(process.cwd(), './backend/assets/mitra-form'),
+  path.resolve(process.cwd(), 'backend/assets/mitra-form'),
 ];
 
-const MITRA_FORM_DIR = MITRA_FORM_CANDIDATES.find(
-  (dir) =>
-    fs.existsSync(
-      path.join(
-        dir,
-        'Formulir_Pendaftaran_Mitra_Eventdisability.docx'
-      )
-    )
-) || MITRA_FORM_CANDIDATES[0];
+function directoryContainsMitraTemplate(dir: string): boolean {
+  try {
+    return fs.existsSync(dir) && fs.readdirSync(dir).some((name) => {
+      if (name.startsWith('~$') || name.startsWith('.')) return false;
+      return ['.docx', '.pdf'].includes(path.extname(name).toLowerCase());
+    });
+  } catch {
+    return false;
+  }
+}
 
-const MITRA_FORM_FILE = path.join(
-  MITRA_FORM_DIR,
-  'Formulir_Pendaftaran_Mitra_Eventdisability.docx'
-);
+const MITRA_FORM_DIR =
+  MITRA_FORM_CANDIDATES.find(directoryContainsMitraTemplate) ??
+  MITRA_FORM_CANDIDATES[0];
 
-console.log('[MITRA FORM] Directory:', MITRA_FORM_DIR);
-console.log('[MITRA FORM] File Exists:', fs.existsSync(MITRA_FORM_FILE));
+console.log('[MITRA FORM] Runtime directory:', MITRA_SERVER_DIR);
+console.log('[MITRA FORM] Working directory:', process.cwd());
+console.log('[MITRA FORM] Checked directories:', MITRA_FORM_CANDIDATES);
+console.log('[MITRA FORM] Selected directory:', MITRA_FORM_DIR);
+console.log('[MITRA FORM] Directory exists:', fs.existsSync(MITRA_FORM_DIR));
 
 const MITRA_UPLOAD_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
 const MITRA_ALLOWED_EXT = ['pdf', 'docx'] as const; // format template yang boleh diunduh
@@ -6162,16 +6171,24 @@ async function ensureMitraRegistrationTables() {
 
 /** Template aktif = file .docx/.pdf terbaru di folder template. */
 async function findMitraFormTemplate() {
-  const fs = await import('node:fs/promises');
+  const fsPromises = await import('node:fs/promises');
   let names: string[] = [];
-  try { names = await fs.readdir(MITRA_FORM_DIR); } catch { return null; }
+  try {
+    names = await fsPromises.readdir(MITRA_FORM_DIR);
+  } catch (error) {
+    console.error('[Mitra Form Template] Tidak dapat membaca folder:', {
+      directory: MITRA_FORM_DIR,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  }
   const candidates: Array<{ fileName: string; fullPath: string; ext: string; size: number; mtime: Date }> = [];
   for (const fileName of names) {
     if (fileName.startsWith('~$') || fileName.startsWith('.')) continue; // file sementara Word
     const ext = path.extname(fileName).slice(1).toLowerCase();
     if (!(MITRA_ALLOWED_EXT as readonly string[]).includes(ext)) continue;
     const fullPath = path.join(MITRA_FORM_DIR, fileName);
-    const stat = await fs.stat(fullPath);
+    const stat = await fsPromises.stat(fullPath);
     if (stat.isFile()) candidates.push({ fileName, fullPath, ext, size: stat.size, mtime: stat.mtime });
   }
   candidates.sort((a, b) => b.mtime.getTime() - a.mtime.getTime());
