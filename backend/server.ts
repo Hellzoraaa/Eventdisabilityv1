@@ -6091,6 +6091,34 @@ app.delete('/api/kosakata-isyarat/:id', async (req, res) => {
 //  - Pengajuan disimpan di tabel mitra_registrations dengan status awal 'menunggu_verifikasi'.
 //    Persetujuan/penolakan oleh Super Admin belum dikerjakan pada tahap ini.
 const MITRA_FORM_DIR = path.resolve(process.cwd(), 'assets/mitra-form');
+import fs from 'fs';
+import path from 'path';
+
+const MITRA_FORM_CANDIDATES = [
+  path.resolve(process.cwd(), 'assets/mitra-form'),
+  path.resolve(process.cwd(), 'backend/assets/mitra-form'),
+];
+
+const MITRA_FORM_DIR = MITRA_FORM_CANDIDATES.find(
+  (dir) => fs.existsSync(
+    path.join(
+      dir,
+      'Formulir_Pendaftaran_Mitra_Eventdisability.docx'
+    )
+  )
+) || MITRA_FORM_CANDIDATES[0];
+
+console.log('[MITRA FORM] Working Directory:', process.cwd());
+console.log('[MITRA FORM] Directory:', MITRA_FORM_DIR);
+console.log(
+  '[MITRA FORM] File Available:',
+  fs.existsSync(
+    path.join(
+      MITRA_FORM_DIR,
+      'Formulir_Pendaftaran_Mitra_Eventdisability.docx'
+    )
+  )
+);
 const MITRA_UPLOAD_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
 const MITRA_ALLOWED_EXT = ['pdf', 'docx'] as const; // format template yang boleh diunduh
 const MITRA_UPLOAD_ALLOWED_EXT = ['pdf'] as const; // dokumen pengajuan wajib PDF agar dapat dipratinjau
