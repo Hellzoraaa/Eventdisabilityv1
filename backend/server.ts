@@ -18,7 +18,7 @@ import type {
   SystemLog
 } from '../frontend/src/types.ts';
 import { getDbPool } from './database/mysql.ts';
-import { sendWaLinkEmail, sendOtpEmail, sendCertificateEmail, isRealEmail } from './mailer.ts';
+import { sendWaLinkEmail, sendOtpEmail, sendCertificateEmail, sendMitraDecisionEmail, isRealEmail } from './mailer.ts';
 import { buildCertificatePdf, formatRentangTanggal, formatTanggalIndonesia } from './certificate.ts';
 
 const app = express();
@@ -6084,6 +6084,339 @@ app.delete('/api/kosakata-isyarat/:id', async (req, res) => {
   } catch (e) { console.error('[Kosakata DELETE]', e); return res.status(500).json({ error: 'Gagal menghapus kosakata.' }); }
 });
 
+// ======================== PENDAFTARAN MITRA (publik) ========================
+// Tahap 1: calon Mitra mengunduh template formulir (DOCX/PDF), mengisinya, lalu mengunggah kembali.
+//  - Template diambil dari folder backend/assets/mitra-form (file terbaru yang berformat .docx / .pdf).
+//    Saat fitur Super Admin dibuat nanti, cukup simpan template baru ke folder yang sama / pindahkan ke tabel.
+//  - Pengajuan disimpan di tabel mitra_registrations dengan status awal 'menunggu_verifikasi'.
+//    Persetujuan/penolakan oleh Super Admin belum dikerjakan pada tahap ini.
+const MITRA_FORM_DIR = path.resolve(process.cwd(), 'assets/mitra-form');
+const MITRA_UPLOAD_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
+const MITRA_ALLOWED_EXT = ['pdf', 'docx'] as const; // format template yang boleh diunduh
+const MITRA_UPLOAD_ALLOWED_EXT = ['pdf'] as const; // dokumen pengajuan wajib PDF agar dapat dipratinjau
+const MITRA_MIME: Record<string, string> = {
+  pdf: 'application/pdf',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+};
+const MITRA_STATUS_LABEL: Record<string, string> = {
+  menunggu_verifikasi: 'Menunggu Verifikasi',
+  disetujui: 'Disetujui',
+  ditolak: 'Ditolak',
+};
+
+async function ensureMitraRegistrationTables() {
+  const pool = await getPool();
+  await pool.query(`CREATE TABLE IF NOT EXISTS mitra_registrations (
+    id VARCHAR(36) NOT NULL,
+    reference_code VARCHAR(20) NOT NULL,
+    organization_name VARCHAR(200) NOT NULL,
+    contact_email VARCHAR(160) NOT NULL,
+    contact_phone VARCHAR(40) DEFAULT NULL,
+    file_name VARCHAR(255) NOT NULL,
+    file_mime VARCHAR(120) NOT NULL,
+    file_size INT UNSIGNED NOT NULL,
+    file_data LONGBLOB NOT NULL,
+    statement_accepted TINYINT(1) NOT NULL DEFAULT 0,
+    status ENUM('menunggu_verifikasi','sedang_ditinjau','disetujui','ditolak') NOT NULL DEFAULT 'menunggu_verifikasi',
+    admin_note TEXT DEFAULT NULL,
+    verified_by VARCHAR(100) DEFAULT NULL,
+    verified_at TIMESTAMP NULL DEFAULT NULL,
+    device_id VARCHAR(64) DEFAULT NULL,
+    ip_hash CHAR(64) DEFAULT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_mitra_reg_reference (reference_code),
+    KEY idx_mitra_reg_status_created (status, created_at),
+    KEY idx_mitra_reg_email (contact_email),
+    KEY idx_mitra_reg_device_created (device_id, created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  // Upgrade aman untuk instalasi tahap pertama tanpa menghapus data pengajuan.
+  await pool.query("ALTER TABLE mitra_registrations MODIFY COLUMN status ENUM('menunggu_verifikasi','sedang_ditinjau','disetujui','ditolak') NOT NULL DEFAULT 'menunggu_verifikasi'");
+}
+
+/** Template aktif = file .docx/.pdf terbaru di folder template. */
+async function findMitraFormTemplate() {
+  const fs = await import('node:fs/promises');
+  let names: string[] = [];
+  try { names = await fs.readdir(MITRA_FORM_DIR); } catch { return null; }
+  const candidates: Array<{ fileName: string; fullPath: string; ext: string; size: number; mtime: Date }> = [];
+  for (const fileName of names) {
+    if (fileName.startsWith('~$') || fileName.startsWith('.')) continue; // file sementara Word
+    const ext = path.extname(fileName).slice(1).toLowerCase();
+    if (!(MITRA_ALLOWED_EXT as readonly string[]).includes(ext)) continue;
+    const fullPath = path.join(MITRA_FORM_DIR, fileName);
+    const stat = await fs.stat(fullPath);
+    if (stat.isFile()) candidates.push({ fileName, fullPath, ext, size: stat.size, mtime: stat.mtime });
+  }
+  candidates.sort((a, b) => b.mtime.getTime() - a.mtime.getTime());
+  return candidates[0] ?? null;
+}
+
+// Publik: info template formulir (nama file, format, ukuran, tanggal pembaruan).
+app.get('/api/public/mitra/form-template', async (_req, res) => {
+  try {
+    const tpl = await findMitraFormTemplate();
+    if (!tpl) return res.status(404).json({ error: 'Formulir pendaftaran Mitra belum tersedia. Silakan hubungi admin.' });
+    return res.json({
+      template: {
+        fileName: tpl.fileName,
+        format: tpl.ext.toUpperCase(),
+        sizeBytes: tpl.size,
+        updatedAt: tpl.mtime.toISOString(),
+        downloadUrl: '/api/public/mitra/form-template/download',
+      },
+    });
+  } catch (error) {
+    console.error('[Mitra Form Template GET]', error);
+    return res.status(500).json({ error: 'Gagal memuat informasi formulir.' });
+  }
+});
+
+// Publik: unduh template formulir.
+app.get('/api/public/mitra/form-template/download', async (_req, res) => {
+  try {
+    const tpl = await findMitraFormTemplate();
+    if (!tpl) return res.status(404).json({ error: 'Formulir pendaftaran Mitra belum tersedia.' });
+    res.setHeader('Content-Type', MITRA_MIME[tpl.ext]);
+    res.setHeader('Content-Disposition', `attachment; filename="${tpl.fileName.replace(/[^\w.\- ]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(tpl.fileName)}`);
+    res.setHeader('Cache-Control', 'no-cache');
+    return res.sendFile(tpl.fullPath);
+  } catch (error) {
+    console.error('[Mitra Form Template Download]', error);
+    return res.status(500).json({ error: 'Gagal mengunduh formulir.' });
+  }
+});
+
+const mitraRegRateMap = new Map<string, number[]>();
+function isMitraRegRateLimited(ip: string): boolean {
+  const now = Date.now();
+  const windowMs = 10 * 60 * 1000;
+  if (mitraRegRateMap.size > 5000) mitraRegRateMap.clear();
+  const recent = (mitraRegRateMap.get(ip) || []).filter((t) => now - t < windowMs);
+  if (recent.length >= 5) { mitraRegRateMap.set(ip, recent); return true; }
+  recent.push(now);
+  mitraRegRateMap.set(ip, recent);
+  return false;
+}
+
+// Publik: kirim pengajuan Mitra (dokumen formulir yang sudah diisi, dikirim sebagai data URL / base64).
+app.post('/api/public/mitra/registrations', async (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const organizationName = String(body.organizationName ?? '').trim().slice(0, 200);
+    const email = String(body.email ?? '').trim().toLowerCase().slice(0, 160);
+    const phone = String(body.phone ?? '').trim().slice(0, 40);
+    const fileName = String(body.fileName ?? '').trim().replace(/[\\/]/g, '_').slice(0, 255);
+
+    if (!organizationName || !email || !fileName || !body.fileData) {
+      return res.status(400).json({ error: 'Nama lembaga/pemohon, email, dan dokumen formulir wajib diisi.' });
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ error: 'Format email tidak valid.' });
+    }
+    if (phone && !/^[0-9+\-\s()]{6,40}$/.test(phone)) {
+      return res.status(400).json({ error: 'Format nomor WhatsApp tidak valid.' });
+    }
+    if (body.statementAccepted !== true) {
+      return res.status(400).json({ error: 'Anda harus menyetujui pernyataan kebenaran data.' });
+    }
+
+    const ext = path.extname(fileName).slice(1).toLowerCase();
+    if (!(MITRA_UPLOAD_ALLOWED_EXT as readonly string[]).includes(ext)) {
+      return res.status(400).json({ error: 'Format file tidak didukung. Unggah dokumen dalam format PDF saja.' });
+    }
+    const base64 = String(body.fileData).replace(/^data:[^;]*;base64,/, '');
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) {
+      return res.status(400).json({ error: 'Data file tidak valid.' });
+    }
+    const buffer = Buffer.from(base64, 'base64');
+    if (buffer.length === 0) return res.status(400).json({ error: 'File kosong. Pilih dokumen yang sudah diisi.' });
+    if (buffer.length > MITRA_UPLOAD_MAX_BYTES) {
+      return res.status(413).json({ error: 'Ukuran file melebihi batas maksimal 5 MB.' });
+    }
+    // Pastikan isi file sesuai ekstensinya (bukan sekadar mengganti nama file).
+    const isPdf = buffer.subarray(0, 5).toString('latin1') === '%PDF-';
+    if (!isPdf) {
+      return res.status(400).json({ error: 'Isi file tidak sesuai dengan format PDF. Unggah dokumen PDF yang asli.' });
+    }
+
+    // Bot: kolom jebakan terisi atau dikirim terlalu cepat -> pura-pura sukses tanpa menyimpan.
+    const startedAt = Number(body.formStartedAt);
+    if (String(body.website ?? '').trim() !== '' || (Number.isFinite(startedAt) && startedAt > 0 && Date.now() - startedAt < 2000)) {
+      return res.status(201).json({
+        success: true,
+        registration: { referenceCode: 'MTR-' + crypto.randomInt(100000, 1000000), status: 'menunggu_verifikasi', statusLabel: MITRA_STATUS_LABEL.menunggu_verifikasi, submittedAt: new Date().toISOString(), fileName },
+      });
+    }
+
+    const deviceId = String(body.deviceId ?? '').trim();
+    if (!/^[A-Za-z0-9-]{16,64}$/.test(deviceId)) {
+      return res.status(400).json({ error: 'Perangkat tidak dikenali. Muat ulang halaman lalu coba lagi.' });
+    }
+    const ip = String(req.ip || 'unknown');
+    if (isMitraRegRateLimited(ip)) {
+      return res.status(429).json({ error: 'Terlalu banyak pengajuan dalam waktu singkat. Silakan coba lagi beberapa menit lagi.' });
+    }
+
+    await ensureMitraRegistrationTables();
+    const pool = await getPool();
+
+    const [existingUser] = await pool.query('SELECT id FROM users WHERE LOWER(email) = ? LIMIT 1', [email]);
+    if ((existingUser as any[]).length) {
+      return res.status(409).json({ error: 'Email ini sudah terdaftar sebagai akun. Silakan masuk, atau gunakan email lain.' });
+    }
+    const [pending] = await pool.query(
+      "SELECT reference_code FROM mitra_registrations WHERE contact_email = ? AND status IN ('menunggu_verifikasi','sedang_ditinjau') LIMIT 1", [email]);
+    if ((pending as any[]).length) {
+      return res.status(409).json({ error: `Pengajuan dengan email ini sedang menunggu verifikasi (kode ${(pending as any[])[0].reference_code}). Mohon tunggu hasilnya.` });
+    }
+    const ipHash = sha256(ip);
+
+    const id = crypto.randomUUID();
+    let referenceCode = '';
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const candidate = 'MTR-' + crypto.randomInt(100000, 1000000);
+      const [exists] = await pool.query('SELECT id FROM mitra_registrations WHERE reference_code = ? LIMIT 1', [candidate]);
+      if (!(exists as any[]).length) { referenceCode = candidate; break; }
+    }
+    if (!referenceCode) return res.status(500).json({ error: 'Gagal membuat kode pengajuan. Silakan coba lagi.' });
+
+    await pool.query(
+      `INSERT INTO mitra_registrations
+         (id, reference_code, organization_name, contact_email, contact_phone, file_name, file_mime, file_size, file_data, statement_accepted, device_id, ip_hash)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+      [id, referenceCode, organizationName, email, phone || null, fileName, MITRA_MIME[ext], buffer.length, buffer, deviceId, ipHash]
+    );
+    return res.status(201).json({
+      success: true,
+      registration: {
+        referenceCode,
+        status: 'menunggu_verifikasi',
+        statusLabel: MITRA_STATUS_LABEL.menunggu_verifikasi,
+        submittedAt: new Date().toISOString(),
+        fileName,
+      },
+    });
+  } catch (error) {
+    console.error('[Mitra Registration POST]', error);
+    return res.status(500).json({ error: 'Gagal mengirim pengajuan. Silakan coba lagi beberapa saat lagi.' });
+  }
+});
+
+
+// ======================== PERSETUJUAN PENGAJUAN MITRA ========================
+// Menggunakan menu Persetujuan Pengajuan yang sama; seluruh akses dibatasi Super Admin.
+app.get('/api/admin/mitra/registrations', async (req, res) => {
+  try {
+    const admin = await requireSuperadminOnly(req, res); if (!admin) return;
+    await ensureMitraRegistrationTables();
+    const pool = await getPool();
+    const [rows] = await pool.query(
+      `SELECT id, reference_code AS referenceCode, organization_name AS organizationName,
+              contact_email AS email, contact_phone AS phone, file_name AS fileName,
+              file_mime AS fileMime, file_size AS fileSize, status, admin_note AS adminNote,
+              verified_by AS verifiedBy, verified_at AS verifiedAt, created_at AS createdAt,
+              updated_at AS updatedAt
+         FROM mitra_registrations ORDER BY created_at DESC`
+    );
+    return res.json({ registrations: rows });
+  } catch (error) {
+    console.error('[Mitra Approval LIST]', error);
+    return res.status(500).json({ error: 'Gagal memuat pengajuan Mitra.' });
+  }
+});
+
+app.get('/api/admin/mitra/registrations/:id/document', async (req, res) => {
+  try {
+    const admin = await requireSuperadminOnly(req, res); if (!admin) return;
+    const pool = await getPool();
+    const [rows] = await pool.query(
+      'SELECT file_name, file_mime, file_data FROM mitra_registrations WHERE id=? LIMIT 1',
+      [String(req.params.id)]
+    );
+    const row = (rows as any[])[0];
+    if (!row) return res.status(404).json({ error: 'Dokumen pengajuan tidak ditemukan.' });
+    const safeName = String(row.file_name || 'dokumen').replace(/[\r\n"\\]/g, '_');
+    res.setHeader('Content-Type', row.file_mime);
+    res.setHeader('Content-Disposition', `${req.query.download === '1' ? 'attachment' : 'inline'}; filename="${safeName}"`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.send(row.file_data);
+  } catch (error) {
+    console.error('[Mitra Approval DOCUMENT]', error);
+    return res.status(500).json({ error: 'Gagal membuka dokumen pengajuan.' });
+  }
+});
+
+app.post('/api/admin/mitra/registrations/:id/decision', async (req, res) => {
+  try {
+    const admin = await requireSuperadminOnly(req, res); if (!admin) return;
+    const decision = String(req.body?.decision || '');
+    const reason = String(req.body?.reason || '').trim().slice(0, 3000);
+    if (decision !== 'approve' && decision !== 'reject' && decision !== 'review') return res.status(400).json({ error: 'Keputusan tidak valid.' });
+    if (decision === 'reject' && !reason) return res.status(400).json({ error: 'Alasan penolakan wajib diisi.' });
+    const pool = await getPool();
+    const [rows] = await pool.query('SELECT * FROM mitra_registrations WHERE id=? LIMIT 1', [String(req.params.id)]);
+    const row = (rows as any[])[0];
+    if (!row) return res.status(404).json({ error: 'Pengajuan Mitra tidak ditemukan.' });
+    if (['disetujui', 'ditolak'].includes(row.status)) return res.status(409).json({ error: 'Pengajuan ini sudah memiliki keputusan final.' });
+    if (decision === 'review') {
+      await pool.query("UPDATE mitra_registrations SET status='sedang_ditinjau', verified_by=?, verified_at=NOW() WHERE id=?", [admin.name || admin.email || admin.id, row.id]);
+      await addSystemLog(admin.name || 'Super Admin', 'superadmin', 'Meninjau Pengajuan Mitra', 'mitra', `Pengajuan ${row.reference_code} ditandai Sedang Ditinjau.`, 'info', { userId: admin.id });
+      return res.json({ success: true, status: 'sedang_ditinjau' });
+    }
+
+    let activatedUser = false;
+    if (decision === 'approve') {
+      const [existing] = await pool.query('SELECT user_id_string, role FROM users WHERE LOWER(email)=? LIMIT 1', [String(row.contact_email).toLowerCase()]);
+      if ((existing as any[]).length && (existing as any[])[0].role !== 'mitra') {
+        return res.status(409).json({ error: 'Email sudah digunakan oleh akun dengan peran lain. Periksa data akun sebelum menyetujui pengajuan.' });
+      }
+      if (!(existing as any[]).length) {
+        const userId = `usr_mitra_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+        const initialHash = await bcrypt.hash('password123', 12);
+        await pool.query(
+          `INSERT INTO users (user_id_string,name,email,password,role,phone,organization_name)
+           VALUES (?,?,?,?,?,?,?)`,
+          [userId, row.organization_name, row.contact_email, initialHash, 'mitra', row.contact_phone || null, row.organization_name]
+        );
+        await ensureMitraCommunity(userId);
+        activatedUser = true;
+      } else {
+        await ensureMitraCommunity(String((existing as any[])[0].user_id_string));
+      }
+    }
+    const newStatus = decision === 'approve' ? 'disetujui' : 'ditolak';
+    await pool.query(
+      'UPDATE mitra_registrations SET status=?, admin_note=?, verified_by=?, verified_at=NOW() WHERE id=?',
+      [newStatus, decision === 'reject' ? reason : null, admin.name || admin.email || admin.id, row.id]
+    );
+    await addSystemLog(
+      admin.name || 'Super Admin', 'superadmin',
+      decision === 'approve' ? 'Menyetujui Pengajuan Mitra' : 'Menolak Pengajuan Mitra',
+      'mitra',
+      `Pengajuan ${row.reference_code} ${newStatus}.${decision === 'reject' ? ` Alasan: ${reason}` : ''}${activatedUser ? ' Akun Mitra dan profil komunitas dibuat melalui struktur akun yang tersedia.' : ''}`,
+      decision === 'approve' ? 'success' : 'warning',
+      { userId: admin.id }
+    );
+    let emailSent = false;
+    try {
+      await sendMitraDecisionEmail({
+        to: row.contact_email, nama: row.organization_name, referenceCode: row.reference_code,
+        approved: decision === 'approve', alasanPenolakan: reason,
+      });
+      emailSent = true;
+    } catch (emailError) {
+      console.error('[Mitra Approval EMAIL]', emailError);
+    }
+    return res.json({ success: true, status: newStatus, emailSent, activatedUser });
+  } catch (error) {
+    console.error('[Mitra Approval DECISION]', error);
+    return res.status(500).json({ error: 'Gagal memproses keputusan pengajuan Mitra.' });
+  }
+});
+
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const frontendRoot = path.resolve(process.cwd(), '../frontend');
@@ -6119,6 +6452,7 @@ async function startServer() {
       await ensureSiteVisitsTable(await getPool());
       await ensureVisitorTables(await getPool());
       await ensureContactTables();
+      await ensureMitraRegistrationTables();
       await ensureSystemLogSchema(await getPool());
       await ensureCertificateSchema(await getPool());
       console.log('[MySQL] Database siap dan tersinkronisasi.');

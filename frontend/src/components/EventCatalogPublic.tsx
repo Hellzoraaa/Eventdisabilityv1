@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Icon } from './Icon.tsx';
-import { isEventVisibleToPublic, isEventFinished } from '../utils/eventVisibility.ts';
+import { isEventVisibleToPublic, isEventFinished, compareEventsByDate, compareByDateProximity } from '../utils/eventVisibility.ts';
 import { TrainingProposal, Participant, DisabilityMaster, EventCategory, TPQProgram } from '../types.ts';
 
 interface EventCatalogPublicProps {
@@ -139,12 +139,15 @@ export const EventCatalogPublic: React.FC<EventCatalogPublicProps> = ({
     if (programTypeFilter === 'Pendidikan TPQ') return false;
     const q = searchQuery.trim().toLowerCase();
     return !q || ev.namaKegiatan.toLowerCase().includes(q) || ev.kota.toLowerCase().includes(q) || ev.mitraOrg.toLowerCase().includes(q);
-  });
+  }).sort((a, b) => compareEventsByDate(a, b));
   const filteredTPQPrograms = activeTPQPrograms.filter(program => {
     if (programTypeFilter === 'Event Pelatihan') return false;
     const q = searchQuery.trim().toLowerCase();
     return !q || program.namaProgram.toLowerCase().includes(q) || program.kota.toLowerCase().includes(q) || program.mitraOrg.toLowerCase().includes(q);
-  });
+  }).sort((a, b) => compareByDateProximity(
+    { start: a.tanggalMulai, end: a.tanggalSelesai },
+    { start: b.tanggalMulai, end: b.tanggalSelesai },
+  ));
 
   const handleOpenDetail = (ev: TrainingProposal) => {
     setActiveModalEvent(ev);

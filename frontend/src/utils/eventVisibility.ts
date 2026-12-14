@@ -51,3 +51,45 @@ export const isEventFinished = (event: TrainingProposal, today = new Date()): bo
   const todayYMD = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
   return todayYMD > endDate;
 };
+
+const toYMD = (d: Date): string =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+const dayNumber = (ymd: string): number => {
+  const [y, m, d] = ymd.split('-').map(Number);
+  return Math.floor(Date.UTC(y, m - 1, d) / 86400000);
+};
+
+/**
+ * Urutan katalog berdasarkan tanggal (tanggal, bulan, tahun):
+ * 1) kegiatan yang sedang berlangsung / akan datang di atas, dari tanggal terdekat
+ *    (mis. Januari sebelum Februari);
+ * 2) kegiatan yang sudah lewat di bawah, dari tanggal terbaru ke terlama
+ *    (mis. 26 Nov 2025 di atas 25 Nov 2025, sehingga tanggal paling lama berada paling bawah);
+ * 3) kegiatan tanpa tanggal valid paling bawah.
+ */
+export const compareByDateProximity = (
+  a: { start?: unknown; end?: unknown },
+  b: { start?: unknown; end?: unknown },
+  today = new Date(),
+): number => {
+  const t = dayNumber(toYMD(today));
+  const rank = (x: { start?: unknown; end?: unknown }) => {
+    const start = getYMD(x.start);
+    const end = getYMD(x.end) || start;
+    if (!start) return { group: 2, start: 0, end: 0 };
+    return { group: dayNumber(end) < t ? 1 : 0, start: dayNumber(start), end: dayNumber(end) };
+  };
+  const ra = rank(a);
+  const rb = rank(b);
+  if (ra.group !== rb.group) return ra.group - rb.group;
+  if (ra.group === 1) return rb.start - ra.start || rb.end - ra.end; // sudah lewat: terbaru dulu
+  return ra.start - rb.start || ra.end - rb.end; // berlangsung/akan datang: terdekat dulu
+};
+
+export const compareEventsByDate = (a: TrainingProposal, b: TrainingProposal, today = new Date()): number =>
+  compareByDateProximity(
+    { start: a.tanggalKegiatan, end: getEndDate(a) },
+    { start: b.tanggalKegiatan, end: getEndDate(b) },
+    today,
+  );

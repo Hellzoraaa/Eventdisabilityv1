@@ -128,3 +128,21 @@ export async function sendCertificateEmail(p: {
     attachments: [{ filename: fileName, content: p.pdf, contentType: 'application/pdf' }],
   });
 }
+
+
+export async function sendMitraDecisionEmail(p: {
+  to: string; nama: string; referenceCode: string; approved: boolean; alasanPenolakan?: string;
+}) {
+  const greeting = `Assalamualaikum Warahmatullahi Wabarakatuh ${p.nama},`;
+  const decision = p.approved
+    ? 'Selamat! Pendaftaran Mitra Quran Inklusif Anda telah disetujui. Akun Mitra Anda telah diaktifkan. Silakan gunakan fitur Lupa Password pada halaman masuk untuk mengatur kata sandi akun.'
+    : `Mohon maaf, pendaftaran Mitra Quran Inklusif Anda belum dapat disetujui.\n\nAlasan penolakan: ${p.alasanPenolakan || '-'}`;
+  const text = [greeting, '', `Kode pengajuan: ${p.referenceCode}`, '', decision, '', 'Terima kasih telah menggunakan Quran Inklusif.'].join('\n');
+  const html = `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#0f172a;line-height:1.6"><p>${esc(greeting)}</p><p>Kode pengajuan: <b>${esc(p.referenceCode)}</b></p>${p.approved ? '<p><b>Selamat! Pendaftaran Mitra Quran Inklusif Anda telah disetujui.</b></p><p>Akun Mitra Anda telah diaktifkan. Silakan gunakan fitur <b>Lupa Password</b> pada halaman masuk untuk mengatur kata sandi akun.</p>' : `<p><b>Mohon maaf, pendaftaran Mitra Quran Inklusif Anda belum dapat disetujui.</b></p><p>Alasan penolakan: ${esc(p.alasanPenolakan || '-')}</p>`}<p>Terima kasih telah menggunakan Quran Inklusif.</p></div>`;
+  await getTransporter().sendMail({
+    from: `"${process.env.MAIL_SENDER_NAME || 'Quran Inklusif'}" <${process.env.GMAIL_USER}>`,
+    replyTo: process.env.GMAIL_USER, to: p.to,
+    subject: p.approved ? 'Pendaftaran Mitra Quran Inklusif Disetujui' : 'Informasi Hasil Pengajuan Mitra Quran Inklusif',
+    text, html,
+  });
+}

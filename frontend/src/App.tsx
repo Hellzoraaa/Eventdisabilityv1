@@ -45,6 +45,7 @@ import { ArticleManagement } from './components/ArticleManagement.tsx';
 import { ContactManagement } from './components/ContactManagement.tsx';
 import { InvitationEventPage } from './components/InvitationEventPage.tsx';
 import { setVisitorTrackingEnabled } from './utils/visitorTracking.ts';
+import { parseMitraRegistrationHash } from './components/MitraRegistrationPage.tsx';
 
 export default function App() {
   // Views: 'events' | 'mitra' | 'superadmin' | 'map' | 'users' | 'reports' | 'manage_events' | 'participants' | 'disabilities' | 'settings'
@@ -318,7 +319,8 @@ export default function App() {
       setTestRoute(test);
       setEvaluasiRoute(evaluasi);
       setHadirRoute(hadir);
-      if (route || tpq || test || evaluasi || hadir || invitation) setActiveView('events');
+      // #mitra/daftar tampil di halaman publik (landing page), bukan di dashboard Mitra.
+      if (route || tpq || test || evaluasi || hadir || invitation || parseMitraRegistrationHash(window.location.hash)) setActiveView('events');
     };
 
     handleHash();

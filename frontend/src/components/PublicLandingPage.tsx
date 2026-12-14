@@ -3,7 +3,7 @@ import { Icon } from './Icon.tsx';
 import { TrainingProposal, Participant, QuranCommunity, DisabilityMaster, EventCategory, User, ApplicationSettings, TPQProgram } from '../types.ts';
 import { QuranEmblemLogo } from './QuranEmblemLogo.tsx';
 import { PetaPersebaran } from './PetaPersebaran.tsx';
-import { isEventVisibleToPublic, isEventFinished } from '../utils/eventVisibility.ts';
+import { isEventVisibleToPublic, isEventFinished, compareEventsByDate } from '../utils/eventVisibility.ts';
 import { PartnerLogo } from './PartnerLogo.tsx';
 import { AnimatedCounter } from './AnimatedCounter.tsx';
 import { VerifiedBadge } from './VerifiedBadge.tsx';
@@ -14,6 +14,8 @@ import { TpqNavMenu, TPQ_MENU } from './TpqNavMenu.tsx';
 import { QuranNavMenu, QuranJenis } from './QuranNavMenu.tsx';
 import { TPQHomeSection, openTPQPage, isTPQPublished, tpqToMapItem, isTPQMapId, tpqIdFromMapId } from './TPQHomeSection.tsx';
 import { ArticlesPage, parseArticleHash, ARTIKEL_MENU, articleHref } from './ArticlesPage.tsx';
+import { MitraIntroSection, MitraBenefitsSection, MitraRequirementsSection } from './MitraInfoSections.tsx';
+import { MitraRegistrationPage, parseMitraRegistrationHash, MITRA_REGISTRATION_HASH } from './MitraRegistrationPage.tsx';
 
 interface PublicLandingPageProps {
   events: TrainingProposal[];
@@ -400,25 +402,30 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
 
   // Halaman Artikel (#artikel, #artikel/braille, #artikel/isyarat/kosa-isyarat, #artikel/<slug>)
   const [articleRoute, setArticleRoute] = useState(() => parseArticleHash(window.location.hash));
+  // Halaman Pendaftaran Mitra (#mitra/daftar)
+  const [mitraRegOpen, setMitraRegOpen] = useState(() => parseMitraRegistrationHash(window.location.hash));
   useEffect(() => {
-    const onHashChange = () => setArticleRoute(parseArticleHash(window.location.hash));
+    const onHashChange = () => {
+      setArticleRoute(parseArticleHash(window.location.hash));
+      setMitraRegOpen(parseMitraRegistrationHash(window.location.hash));
+    };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
   // Setelah kembali dari halaman artikel ke landing page, gulir ke section sesuai hash (#kontak-kami, dll.)
   useEffect(() => {
-    if (articleRoute.open) return;
+    if (articleRoute.open || mitraRegOpen) return;
     const target = window.location.hash.slice(1);
     if (!target) return;
     const t = setTimeout(() => document.getElementById(target)?.scrollIntoView({ behavior: 'smooth' }), 80);
     return () => clearTimeout(t);
-  }, [articleRoute.open]);
+  }, [articleRoute.open, mitraRegOpen]);
 
   // Penanda menu navbar sesuai bagian yang sedang dilihat (scroll spy)
   const [activeSection, setActiveSection] = useState<string>('beranda');
   useEffect(() => {
-    if (articleRoute.open) return;
+    if (articleRoute.open || mitraRegOpen) return;
     const sectionIds = ['tentang-kami', 'katalog-event', 'program-tpq', 'peta-lokasi', 'mitra', 'kontak-kami'];
     const OFFSET = 140; // tinggi navbar (80px) + sedikit ruang
     let frame = 0;
@@ -456,7 +463,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
       window.removeEventListener('resize', onScroll);
       if (frame) cancelAnimationFrame(frame);
     };
-  }, [articleRoute.open]);
+  }, [articleRoute.open, mitraRegOpen]);
 
   // Registration & Detail Modal State
   const [activeModalEvent, setActiveModalEvent] = useState<TrainingProposal | null>(null);
@@ -512,7 +519,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
     setIsEventDropdownOpen(false);
     setIsMobileEventOpen(false);
     setIsMobileNavOpen(false);
-    const dariArtikel = parseArticleHash(window.location.hash).open;
+    const dariArtikel = parseArticleHash(window.location.hash).open || parseMitraRegistrationHash(window.location.hash);
     if (dariArtikel) window.location.hash = 'katalog-event';
     setTimeout(
       () => document.getElementById('katalog-event')?.scrollIntoView({ behavior: 'smooth' }),
@@ -524,7 +531,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
   const [tpqPesertaRequest, setTpqPesertaRequest] = useState<{ label: string; n: number } | null>(null);
   const handleTpqSelect = (jenisPeserta: string) => {
     setTpqPesertaRequest(prev => ({ label: jenisPeserta, n: (prev?.n ?? 0) + 1 }));
-    const dariArtikel = parseArticleHash(window.location.hash).open;
+    const dariArtikel = parseArticleHash(window.location.hash).open || parseMitraRegistrationHash(window.location.hash);
     if (dariArtikel) window.location.hash = 'program-tpq';
     setTimeout(() => document.getElementById('program-tpq')?.scrollIntoView({ behavior: 'smooth' }), dariArtikel ? 250 : 50);
   };
@@ -790,7 +797,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
       }
 
       return true;
-    });
+    }).sort((a, b) => compareEventsByDate(a, b));
   }, [
     activeEvents,
     heroSearch,
@@ -985,7 +992,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
   };
 
   // Penanda menu aktif: garis di bawah menu (putih bila navbar berwarna, hijau bila navbar putih)
-  const activeNav = articleRoute.open ? 'artikel' : activeSection;
+  const activeNav = articleRoute.open ? 'artikel' : mitraRegOpen ? 'mitra' : activeSection;
   const navIsColored = !!appSettings?.topbarColor && appSettings.topbarColor !== '#ffffff';
   const navUnderline = navIsColored ? 'border-white' : 'border-[#006316]';
   const navItemClass = (key: string) =>
@@ -1001,6 +1008,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
       history.pushState(null, '', window.location.pathname + window.location.search);
     }
     setArticleRoute(parseArticleHash(''));
+    setMitraRegOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -1132,6 +1140,8 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                 href="#mitra"
                 onClick={(e) => {
                   e.preventDefault();
+                  // Dari halaman pendaftaran Mitra: kembali ke landing page lalu gulir ke bagian Mitra
+                  if (mitraRegOpen) { window.location.hash = 'mitra'; return; }
                   document.getElementById('mitra')?.scrollIntoView({ behavior: 'smooth' });
                 }}
                 className={navItemClass('mitra')}
@@ -1410,8 +1420,9 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
               </a>
               <a
                 href="#mitra"
-                onClick={() => {
+                onClick={(e) => {
                   setIsMobileNavOpen(false);
+                  if (mitraRegOpen) { e.preventDefault(); window.location.hash = 'mitra'; return; }
                   document.getElementById('mitra')?.scrollIntoView({ behavior: 'smooth' });
                 }}
                 className={navMobileClass('mitra')}
@@ -1523,6 +1534,11 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
         navbar={navbar}
       />
     );
+  }
+
+  // Halaman Pendaftaran Mitra: tampil menggantikan landing page saat hash = #mitra/daftar
+  if (mitraRegOpen) {
+    return <MitraRegistrationPage appSettings={appSettings} navbar={navbar} />;
   }
 
   return (
@@ -2050,8 +2066,23 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
         />
       </section>
 
-      {/* 7. SECTION: FITUR & DIREKTORI MITRA QURAN DISABILITAS */}
-      <section id="mitra" className="py-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full border-t border-slate-100">
+      {/* 7a. Pengenalan Mitra (jangkar menu "Mitra"), 7b. Mengapa Harus Menjadi Mitra?, 7c. Persyaratan */}
+      <MitraIntroSection id="mitra" />
+      <MitraBenefitsSection />
+      <MitraRequirementsSection>
+        {!currentUser && (
+          <a
+            href={MITRA_REGISTRATION_HASH}
+            className="inline-flex items-center justify-center gap-2 bg-[#006316] hover:bg-[#00510f] text-white font-bold text-[15px] px-7 py-3.5 rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#006316]"
+          >
+            <Icon name="user-plus" className="text-[18px]" />
+            Daftar Menjadi Mitra
+          </a>
+        )}
+      </MitraRequirementsSection>
+
+      {/* 7d. SECTION: FITUR & DIREKTORI MITRA QURAN DISABILITAS */}
+      <section id="mitra-direktori" className="py-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full border-t border-slate-100">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
           <div>
             <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
@@ -2285,9 +2316,16 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                 q: currentLang === 'id'
                   ? 'Bagaimana yayasan / rumah Qur\'an kami mendaftar sebagai Mitra Penyelenggara?'
                   : 'How can our organization register as an Event Organizer Partner?',
-                a: currentLang === 'id'
-                  ? 'Silahkan Hubungi Kami Melalui Kontak Yang Tersedia. Setelah disetujui Oleh Admin (maks 3x24 jam), Anda dapat langsung mempublikasikan kegiatan pelatihan.'
-                  : 'Click "Partner Registration", submit your foundation profile. Once verified by Super Admin (max 24h), you can publish events and manage participants.',
+                a: (
+                  <>
+                    {currentLang === 'id'
+                      ? 'Buka halaman pendaftaran Mitra, unduh formulir, isi, lalu unggah kembali. Setelah diverifikasi Admin (1–24 jam), hasilnya dikirim melalui email dan Anda dapat mempublikasikan kegiatan pelatihan. '
+                      : 'Open the partner registration page, download the form, fill it in, and upload it back. Once verified by an Admin (1–24 hours), the result is sent by email and you can publish events. '}
+                    <a href={MITRA_REGISTRATION_HASH} className="font-bold text-[#006316] underline">
+                      {currentLang === 'id' ? 'Daftar Menjadi Mitra' : 'Register as a Partner'}
+                    </a>
+                  </>
+                ),
                 icon: 'domain_add',
               },
             ].map((faq, idx) => {

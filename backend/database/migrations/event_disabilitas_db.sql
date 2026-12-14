@@ -565,3 +565,30 @@ CALL sp_add_column_if_missing('training_proposals', 'postest_token', 'VARCHAR(80
 CALL sp_add_column_if_missing('contact_messages', 'device_id', 'VARCHAR(64) NULL');
 CALL sp_add_column_if_missing('contact_messages', 'ip_hash', 'CHAR(64) NULL');
 CALL sp_add_column_if_missing('contact_messages', 'message_hash', 'CHAR(64) NULL');
+
+-- Pendaftaran Mitra: dokumen formulir yang diunggah calon Mitra (server juga membuat tabel ini otomatis saat start).
+CREATE TABLE IF NOT EXISTS mitra_registrations (
+  id VARCHAR(36) NOT NULL,
+  reference_code VARCHAR(20) NOT NULL,
+  organization_name VARCHAR(200) NOT NULL,
+  contact_email VARCHAR(160) NOT NULL,
+  contact_phone VARCHAR(40) DEFAULT NULL,
+  file_name VARCHAR(255) NOT NULL,
+  file_mime VARCHAR(120) NOT NULL,
+  file_size INT UNSIGNED NOT NULL,
+  file_data LONGBLOB NOT NULL,
+  statement_accepted TINYINT(1) NOT NULL DEFAULT 0,
+  status ENUM('menunggu_verifikasi','sedang_ditinjau','disetujui','ditolak') NOT NULL DEFAULT 'menunggu_verifikasi',
+  admin_note TEXT DEFAULT NULL,
+  verified_by VARCHAR(100) DEFAULT NULL,
+  verified_at TIMESTAMP NULL DEFAULT NULL,
+  device_id VARCHAR(64) DEFAULT NULL,
+  ip_hash CHAR(64) DEFAULT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_mitra_reg_reference (reference_code),
+  KEY idx_mitra_reg_status_created (status, created_at),
+  KEY idx_mitra_reg_email (contact_email),
+  KEY idx_mitra_reg_device_created (device_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
