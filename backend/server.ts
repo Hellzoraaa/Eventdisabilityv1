@@ -843,11 +843,59 @@ app.get('/api/maps/resolve', async (req, res) => {
   }
 });
 
+/**
+ * Memvalidasi token Cloudflare Turnstile di server.
+ * Secret key hanya boleh berada di environment backend.
+ */
+async function verifyTurnstileToken(token: unknown, remoteIp?: string): Promise<boolean> {
+  const secret = process.env.TURNSTILE_SECRET;
+  if (!secret || typeof token !== 'string' || !token.trim()) {
+    return false;
+  }
+
+  try {
+    const form = new URLSearchParams({
+      secret,
+      response: token,
+    });
+    if (remoteIp) form.set('remoteip', remoteIp);
+
+    const response = await fetch(
+      'https://challenges.cloudflare.com/turnstile/v0/siteverify',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: form.toString(),
+        signal: AbortSignal.timeout(10000),
+      }
+    );
+
+    if (!response.ok) return false;
+
+    const result = await response.json() as { success?: boolean };
+    return result.success === true;
+  } catch (error) {
+    console.error('[Turnstile] Validasi gagal:', error);
+    return false;
+  }
+}
+
 app.post('/api/auth/login', async (req, res) => {
   try {
     const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     if (!email || !password) return res.status(400).json({ error: 'Email dan kata sandi wajib diisi.' });
+
+    // Validasi wajib dilakukan di backend sebelum kredensial diperiksa.
+    const turnstileValid = await verifyTurnstileToken(
+      req.body?.turnstileToken,
+      req.ip
+    );
+    if (!turnstileValid) {
+      return res.status(403).json({
+        error: 'Verifikasi keamanan gagal atau kedaluwarsa. Silakan ulangi verifikasi.',
+      });
+    }
 
     const pool = await getPool();
     const [rows] = await pool.query(

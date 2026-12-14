@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Turnstile } from '@marsidev/react-turnstile';
 import { Icon } from './Icon.tsx';
 import { User, ApplicationSettings } from '../types.ts';
 import { ForgotPasswordForm } from './ForgotPasswordForm.tsx';
@@ -35,6 +36,8 @@ export const LoginFormModal: React.FC<LoginFormModalProps> = ({
 }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileWidgetKey, setTurnstileWidgetKey] = useState(0);
 
   const [showPassword, setShowPassword] = useState(false);
 
@@ -65,6 +68,8 @@ export const LoginFormModal: React.FC<LoginFormModalProps> = ({
 
     setEmail('');
     setPassword('');
+    setTurnstileToken('');
+    setTurnstileWidgetKey((key) => key + 1);
     setErrorMsg(null);
     setShowPassword(false);
     setShowForgot(false);
@@ -189,6 +194,11 @@ export const LoginFormModal: React.FC<LoginFormModalProps> = ({
       return;
     }
 
+    if (!turnstileToken) {
+      setErrorMsg('Silakan selesaikan verifikasi keamanan terlebih dahulu.');
+      return;
+    }
+
     setIsLoading(true);
 
     try {
@@ -204,6 +214,7 @@ export const LoginFormModal: React.FC<LoginFormModalProps> = ({
           body: JSON.stringify({
             email: cleanEmail,
             password,
+            turnstileToken,
           }),
         }
       );
@@ -244,6 +255,8 @@ export const LoginFormModal: React.FC<LoginFormModalProps> = ({
       );
     } finally {
       setIsLoading(false);
+      setTurnstileToken('');
+      setTurnstileWidgetKey((key) => key + 1);
     }
   };
 
@@ -520,6 +533,33 @@ export const LoginFormModal: React.FC<LoginFormModalProps> = ({
             </div>
           </div>
 
+          {/* Verifikasi keamanan Cloudflare Turnstile */}
+          <div className="flex justify-center py-1">
+            {import.meta.env.VITE_TURNSTILE_SITE_KEY ? (
+              <Turnstile
+                key={turnstileWidgetKey}
+                siteKey={import.meta.env.VITE_TURNSTILE_SITE_KEY}
+                onSuccess={(token) => {
+                  setTurnstileToken(token);
+                  setErrorMsg(null);
+                }}
+                onExpire={() => setTurnstileToken('')}
+                onError={() => {
+                  setTurnstileToken('');
+                  setErrorMsg('Verifikasi keamanan tidak dapat dimuat. Silakan muat ulang halaman.');
+                }}
+                options={{
+                  theme: 'light',
+                  size: 'normal',
+                }}
+              />
+            ) : (
+              <p className="text-xs text-rose-600 text-center">
+                Konfigurasi verifikasi keamanan belum tersedia.
+              </p>
+            )}
+          </div>
+
           {/* Lupa password */}
           <div className="flex justify-end -mt-1">
             <button
@@ -541,7 +581,8 @@ export const LoginFormModal: React.FC<LoginFormModalProps> = ({
             disabled={
               isLoading ||
               !email.trim() ||
-              !password
+              !password ||
+              !turnstileToken
             }
             className="w-full py-3 bg-[#e2e8f0] hover:bg-[#cbd5e1] text-slate-800 font-bold rounded-xl text-[14px] transition-all duration-150 cursor-pointer shadow-xs disabled:opacity-50 disabled:cursor-not-allowed"
           >
@@ -565,4 +606,4 @@ export const LoginFormModal: React.FC<LoginFormModalProps> = ({
   );
 };
 
-export default LoginFormModal;
+export default LoginFormModal;  
