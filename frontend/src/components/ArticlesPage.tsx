@@ -2,6 +2,7 @@ import React, { useEffect, useMemo } from 'react';
 import { Icon } from './Icon.tsx';
 import { ApplicationSettings } from '../types.ts';
 import { KosakataPublik } from './KosakataPublik.tsx';
+import { SiteFooter } from './SiteFooter.tsx';
 import { loadArticleFonts, fontTagsToInlineStyle } from '../utils/articleFonts.ts';
 
 export type ArtikelJenis = 'braille' | 'isyarat' | 'umum';
@@ -98,6 +99,8 @@ interface ArticlesPageProps {
   appSettings?: ApplicationSettings;
   /** Navbar yang sama persis dengan homepage (dikirim dari PublicLandingPage). */
   navbar: React.ReactNode;
+  /** Dipakai footer bersama (tautan Login Khusus Mitra & Super Admin). */
+  onOpenLogin: (roleHint?: 'mitra' | 'superadmin') => void;
 }
 
 const pill = (active: boolean) =>
@@ -127,7 +130,7 @@ const readingMinutes = (a: Article) => {
   return Math.max(1, Math.round(text.split(/\s+/).filter(Boolean).length / 200));
 };
 
-export const ArticlesPage: React.FC<ArticlesPageProps> = ({ slug, jenis = null, bagian = null, currentLang, appSettings, navbar }) => {
+export const ArticlesPage: React.FC<ArticlesPageProps> = ({ slug, jenis = null, bagian = null, currentLang, appSettings, navbar, onOpenLogin }) => {
   const id = currentLang === 'id';
 
   const [databaseArticles, setDatabaseArticles] = React.useState<Article[]>([]);
@@ -409,9 +412,7 @@ export const ArticlesPage: React.FC<ArticlesPageProps> = ({ slug, jenis = null, 
         )}
       </main>
 
-      <footer className="w-full border-t border-[#DCE8DE] bg-white py-6 text-center text-[12px] text-slate-500">
-        © 2026 Disability Event Platform Indonesia. {id ? 'Seluruh hak cipta dilindungi.' : 'All rights reserved.'}
-      </footer>
+      <SiteFooter appSettings={appSettings} onOpenLogin={onOpenLogin} />
     </div>
   );
 };

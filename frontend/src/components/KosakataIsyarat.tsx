@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Icon } from './Icon.tsx';
 import { User } from '../types.ts';
 import { VideoPlayer } from './KosakataVideo.tsx';
+import { sortKosakataByNomor } from '../utils/kosakataOrder.ts';
 
 interface Kata { id: string; kata: string; kategori: string; deskripsi: string; videoUrl: string; gambarUrl: string; }
 
@@ -31,7 +32,7 @@ export const KosakataIsyarat: React.FC<{ currentUser?: User | null }> = ({ curre
       const res = await fetch('/api/kosakata-isyarat');
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Gagal memuat kosakata.');
-      setItems(Array.isArray(data.kosakata) ? data.kosakata : []);
+      setItems(sortKosakataByNomor(Array.isArray(data.kosakata) ? (data.kosakata as Kata[]) : []));
     } catch (e) { setError(e instanceof Error ? e.message : 'Gagal memuat kosakata.'); }
     finally { setLoading(false); }
   }, []);

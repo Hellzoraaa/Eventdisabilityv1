@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Icon } from './Icon.tsx';
 import { VideoPlayer } from './KosakataVideo.tsx';
+import { sortKosakataByNomor } from '../utils/kosakataOrder.ts';
 
 interface Kata { id: string; kata: string; kategori: string; deskripsi: string; videoUrl: string; gambarUrl: string; }
 
@@ -28,7 +29,7 @@ export const KosakataPublik: React.FC<{ id?: boolean; className?: string }> = ({
         const res = await fetch('/api/kosakata-isyarat');
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Gagal memuat kosakata.');
-        if (alive) setItems(Array.isArray(data.kosakata) ? data.kosakata : []);
+        if (alive) setItems(sortKosakataByNomor(Array.isArray(data.kosakata) ? (data.kosakata as Kata[]) : []));
       } catch (e) {
         if (alive) setError(e instanceof Error ? e.message : 'Gagal memuat kosakata.');
       } finally {

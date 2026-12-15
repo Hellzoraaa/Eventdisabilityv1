@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { IndonesiaLocationFields } from './IndonesiaLocationFields.tsx';
 import { Icon } from './Icon.tsx';
 import { ApplicationSettings } from '../types.ts';
+import { SiteFooter } from './SiteFooter.tsx';
 
 /* ------------------------------------------------------------------ */
 /* Routing berbasis hash: #mitra/daftar                                */
@@ -129,9 +131,11 @@ interface MitraRegistrationPageProps {
   appSettings?: ApplicationSettings;
   /** Navbar landing page, dipakai bersama agar tampilan konsisten. */
   navbar: React.ReactNode;
+  /** Dipakai footer bersama (tautan Login Khusus Mitra & Super Admin). */
+  onOpenLogin: (roleHint?: 'mitra' | 'superadmin') => void;
 }
 
-export const MitraRegistrationPage: React.FC<MitraRegistrationPageProps> = ({ appSettings, navbar }) => {
+export const MitraRegistrationPage: React.FC<MitraRegistrationPageProps> = ({ appSettings, navbar, onOpenLogin }) => {
   // --- template formulir ---
   const [template, setTemplate] = useState<FormTemplate | null>(null);
   const [templateState, setTemplateState] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -158,6 +162,9 @@ export const MitraRegistrationPage: React.FC<MitraRegistrationPageProps> = ({ ap
   const [organizationName, setOrganizationName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
+  const [province, setProvince] = useState('');
+  const [city, setCity] = useState('');
+  const [address, setAddress] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState('');
   const [accepted, setAccepted] = useState(false);
@@ -165,7 +172,7 @@ export const MitraRegistrationPage: React.FC<MitraRegistrationPageProps> = ({ ap
   const [isDragging, setIsDragging] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
-  const [errors, setErrors] = useState<{ organizationName?: string; email?: string; phone?: string; accepted?: string; file?: string }>({});
+  const [errors, setErrors] = useState<{ organizationName?: string; email?: string; phone?: string; province?: string; city?: string; address?: string; accepted?: string; file?: string }>({});
   const [result, setResult] = useState<SubmissionResult | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -220,6 +227,10 @@ export const MitraRegistrationPage: React.FC<MitraRegistrationPageProps> = ({ ap
     if (!email.trim()) next.email = 'Email aktif wajib diisi.';
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) next.email = 'Format email tidak valid.';
     if (phone.trim() && !/^[0-9+\-\s()]{6,40}$/.test(phone.trim())) next.phone = 'Format nomor WhatsApp tidak valid.';
+    if (!province.trim()) next.province = 'Provinsi wajib dipilih.';
+    if (!city.trim()) next.city = 'Kota/kabupaten wajib dipilih.';
+    if (!address.trim()) next.address = 'Alamat lengkap wajib diisi.';
+    else if (address.trim().length < 10) next.address = 'Alamat terlalu singkat. Tulis nama jalan, nomor, desa/kelurahan, dan kecamatan.';
     if (!file) next.file = 'Unggah dokumen formulir yang sudah diisi dalam format PDF.';
     if (!accepted) next.accepted = 'Centang pernyataan kebenaran data untuk melanjutkan.';
     setErrors(next);
@@ -231,10 +242,10 @@ export const MitraRegistrationPage: React.FC<MitraRegistrationPageProps> = ({ ap
     if (submitting) return;
     setSubmitError('');
     const found = validateForm();
-    const firstKey = (['organizationName', 'email', 'phone', 'file', 'accepted'] as const).find((k) => found[k]);
+    const firstKey = (['organizationName', 'email', 'phone', 'province', 'city', 'address', 'file', 'accepted'] as const).find((k) => found[k]);
     if (firstKey) {
       const target: Record<string, string> = {
-        organizationName: 'mitra-nama', email: 'mitra-email', phone: 'mitra-wa', file: 'mitra-file-trigger', accepted: 'mitra-pernyataan',
+        organizationName: 'mitra-nama', email: 'mitra-email', phone: 'mitra-wa', province: 'mitra-lokasi-provinsi', city: 'mitra-lokasi-kota', address: 'mitra-alamat', file: 'mitra-file-trigger', accepted: 'mitra-pernyataan',
       };
       document.getElementById(target[firstKey])?.focus();
       return;
@@ -251,6 +262,9 @@ export const MitraRegistrationPage: React.FC<MitraRegistrationPageProps> = ({ ap
           organizationName: organizationName.trim(),
           email: email.trim(),
           phone: phone.trim(),
+          province: province.trim(),
+          city: city.trim(),
+          address: address.trim(),
           fileName: file.name,
           fileData,
           statementAccepted: true,
@@ -497,6 +511,24 @@ export const MitraRegistrationPage: React.FC<MitraRegistrationPageProps> = ({ ap
                       {errors.phone && <p id="err-wa" role="alert" className="text-[13px] text-red-700 mt-1.5">{errors.phone}</p>}
                     </div>
                   </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                    <IndonesiaLocationFields
+                      variant="public"
+                      idPrefix="mitra-lokasi"
+                      province={province}
+                      city={city}
+                      invalidProvince={!!errors.province}
+                      invalidCity={!!errors.city}
+                      onProvinceChange={(value) => { setProvince(value); setCity(''); setErrors((prev) => ({ ...prev, province: undefined })); }}
+                      onCityChange={(value) => { setCity(value); setErrors((prev) => ({ ...prev, city: undefined })); }}
+                    />
+                    {(errors.province || errors.city) && <p role="alert" className="sm:col-span-2 text-[13px] text-red-700 -mt-3">{errors.province || errors.city}</p>}
+                  </div>
+                  <div>
+                    <label htmlFor="mitra-alamat" className="block text-[14px] font-semibold text-slate-800 mb-1.5">Alamat lengkap <span className="text-red-600" aria-hidden="true">*</span></label>
+                    <textarea id="mitra-alamat" rows={3} value={address} onChange={(e) => { setAddress(e.target.value); setErrors((prev) => ({ ...prev, address: undefined })); }} maxLength={500} autoComplete="street-address" required aria-required="true" aria-invalid={!!errors.address} aria-describedby={errors.address ? 'err-alamat' : 'hint-alamat'} className={inputClass} placeholder="Nama jalan, nomor, RT/RW, desa/kelurahan, kecamatan" />
+                    {errors.address ? <p id="err-alamat" role="alert" className="text-[13px] text-red-700 mt-1.5">{errors.address}</p> : <p id="hint-alamat" className="text-[12.5px] text-slate-500 mt-1.5">Alamat lembaga/pemohon, dipakai untuk melengkapi data mitra.</p>}
+                  </div>
                 </fieldset>
 
                 {/* Upload file */}
@@ -595,12 +627,7 @@ export const MitraRegistrationPage: React.FC<MitraRegistrationPageProps> = ({ ap
         </section>
       </main>
 
-      <footer className="w-full text-white py-8 border-t border-white/10" style={{ backgroundColor: '#162033' }}>
-        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-[13px] text-slate-300">
-          <p>© {new Date().getFullYear()} {appSettings?.applicationName || 'Quran Inklusif'}. {appSettings?.institutionSubtitle || ''}</p>
-          <a href="#kontak-kami" className={`font-semibold text-white hover:underline rounded ${focusRing}`}>Butuh bantuan? Hubungi kami</a>
-        </div>
-      </footer>
+      <SiteFooter appSettings={appSettings} onOpenLogin={onOpenLogin} />
     </div>
   );
 };

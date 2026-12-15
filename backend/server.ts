@@ -6167,6 +6167,10 @@ async function ensureMitraRegistrationTables() {
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
   // Upgrade aman untuk instalasi tahap pertama tanpa menghapus data pengajuan.
   await pool.query("ALTER TABLE mitra_registrations MODIFY COLUMN status ENUM('menunggu_verifikasi','sedang_ditinjau','disetujui','ditolak') NOT NULL DEFAULT 'menunggu_verifikasi'");
+  // Alamat pemohon (provinsi, kota/kabupaten, alamat lengkap) agar data mitra langsung lengkap saat disetujui.
+  await ensureColumn(pool, 'mitra_registrations', 'province', 'VARCHAR(100) NULL');
+  await ensureColumn(pool, 'mitra_registrations', 'city', 'VARCHAR(100) NULL');
+  await ensureColumn(pool, 'mitra_registrations', 'address', 'TEXT NULL');
 }
 
 /** Template aktif = file .docx/.pdf terbaru di folder template. */
@@ -6249,8 +6253,14 @@ app.post('/api/public/mitra/registrations', async (req, res) => {
     const organizationName = String(body.organizationName ?? '').trim().slice(0, 200);
     const email = String(body.email ?? '').trim().toLowerCase().slice(0, 160);
     const phone = String(body.phone ?? '').trim().slice(0, 40);
+    const province = String(body.province ?? '').trim().slice(0, 100);
+    const city = String(body.city ?? '').trim().slice(0, 100);
+    const address = String(body.address ?? '').trim().slice(0, 500);
     const fileName = String(body.fileName ?? '').trim().replace(/[\\/]/g, '_').slice(0, 255);
 
+    if (!province || !city || address.length < 10) {
+      return res.status(400).json({ error: 'Provinsi, kota/kabupaten, dan alamat lengkap wajib diisi.' });
+    }
     if (!organizationName || !email || !fileName || !body.fileData) {
       return res.status(400).json({ error: 'Nama lembaga/pemohon, email, dan dokumen formulir wajib diisi.' });
     }
@@ -6326,9 +6336,9 @@ app.post('/api/public/mitra/registrations', async (req, res) => {
 
     await pool.query(
       `INSERT INTO mitra_registrations
-         (id, reference_code, organization_name, contact_email, contact_phone, file_name, file_mime, file_size, file_data, statement_accepted, device_id, ip_hash)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-      [id, referenceCode, organizationName, email, phone || null, fileName, MITRA_MIME[ext], buffer.length, buffer, deviceId, ipHash]
+         (id, reference_code, organization_name, contact_email, contact_phone, province, city, address, file_name, file_mime, file_size, file_data, statement_accepted, device_id, ip_hash)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+      [id, referenceCode, organizationName, email, phone || null, province, city, address, fileName, MITRA_MIME[ext], buffer.length, buffer, deviceId, ipHash]
     );
     return res.status(201).json({
       success: true,
@@ -6356,7 +6366,7 @@ app.get('/api/admin/mitra/registrations', async (req, res) => {
     const pool = await getPool();
     const [rows] = await pool.query(
       `SELECT id, reference_code AS referenceCode, organization_name AS organizationName,
-              contact_email AS email, contact_phone AS phone, file_name AS fileName,
+              contact_email AS email, contact_phone AS phone, province, city, address, file_name AS fileName,
               file_mime AS fileMime, file_size AS fileSize, status, admin_note AS adminNote,
               verified_by AS verifiedBy, verified_at AS verifiedAt, created_at AS createdAt,
               updated_at AS updatedAt
@@ -6419,9 +6429,9 @@ app.post('/api/admin/mitra/registrations/:id/decision', async (req, res) => {
         const userId = `usr_mitra_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
         const initialHash = await bcrypt.hash('password123', 12);
         await pool.query(
-          `INSERT INTO users (user_id_string,name,email,password,role,phone,organization_name)
-           VALUES (?,?,?,?,?,?,?)`,
-          [userId, row.organization_name, row.contact_email, initialHash, 'mitra', row.contact_phone || null, row.organization_name]
+          `INSERT INTO users (user_id_string,name,email,password,role,phone,organization_name,province,city,address)
+           VALUES (?,?,?,?,?,?,?,?,?,?)`,
+          [userId, row.organization_name, row.contact_email, initialHash, 'mitra', row.contact_phone || null, row.organization_name, row.province || null, row.city || null, row.address || null]
         );
         await ensureMitraCommunity(userId);
         activatedUser = true;

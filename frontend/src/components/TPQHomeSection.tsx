@@ -35,6 +35,7 @@ export const tpqToMapItem = (p: TPQProgram): TrainingProposal =>
     latitude: p.latitude,
     longitude: p.longitude,
     tanggalKegiatan: p.tanggalMulai || '',
+    tanggalBerakhirKegiatan: p.tanggalSelesai || '',
     targetDanKuotaPeserta: p.kuotaPeserta,
     kebutuhanPeserta: p.kebutuhanFasilitas || [],
     status: 'disetujui' as const,
@@ -46,6 +47,7 @@ export const tpqToMapItem = (p: TPQProgram): TrainingProposal =>
   } as unknown as TrainingProposal);
 
 import { isRegistrationDeadlinePassed } from '../utils/registrationStatus.ts';
+import { compareByDateProximity } from '../utils/eventVisibility.ts';
 
 const todayIso = () => {
   const d = new Date();
@@ -701,11 +703,12 @@ export const TPQHomeSection: React.FC<TPQHomeSectionProps> = ({ programs, onOpen
         return [p.namaProgram, p.deskripsiProgram, p.mitraOrg, p.mitraName, p.kota, p.provinsi]
           .some(v => String(v ?? '').toLowerCase().includes(q));
       })
-      .sort((a, b) => {
-        const diff = PHASE_ORDER[getPhase(a)] - PHASE_ORDER[getPhase(b)];
-        if (diff) return diff;
-        return String(a.tanggalMulai || '').localeCompare(String(b.tanggalMulai || ''));
-      });
+      // Urutan sama dengan Katalog Kegiatan: berlangsung/akan datang di atas (tanggal terdekat),
+      // yang sudah lewat di belakang (terbaru dulu, paling lama di paling bawah), tanpa tanggal paling bawah.
+      .sort((a, b) => compareByDateProximity(
+        { start: a.tanggalMulai, end: a.tanggalSelesai },
+        { start: b.tanggalMulai, end: b.tanggalSelesai },
+      ));
   }, [published, keyword, peserta, kategori, kota]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / ITEMS_PER_PAGE));

@@ -7,8 +7,12 @@ interface IndonesiaLocationFieldsProps {
   city: string;
   onProvinceChange: (province: string) => void;
   onCityChange: (city: string) => void;
-  variant?: 'admin' | 'mitra';
+  variant?: 'admin' | 'mitra' | 'public';
   required?: boolean;
+  /** Opsional: awalan id untuk select (idPrefix-provinsi, idPrefix-kota) agar bisa difokuskan/diberi label. */
+  idPrefix?: string;
+  invalidProvince?: boolean;
+  invalidCity?: boolean;
 }
 
 const API_BASES = [
@@ -51,6 +55,9 @@ export const IndonesiaLocationFields: React.FC<IndonesiaLocationFieldsProps> = (
   onCityChange,
   variant = 'admin',
   required = true,
+  idPrefix,
+  invalidProvince,
+  invalidCity,
 }) => {
   const [provinces, setProvinces] = useState<RegionItem[]>([]);
   const [cities, setCities] = useState<RegionItem[]>([]);
@@ -100,13 +107,18 @@ export const IndonesiaLocationFields: React.FC<IndonesiaLocationFieldsProps> = (
     return () => controller.abort();
   }, [selectedProvince]);
 
-  const fieldClass = variant === 'mitra'
+  const fieldClass = variant === 'public'
+    ? 'w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-[15px] text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#006316] focus-visible:border-[#006316] aria-[invalid=true]:border-red-500 aria-[invalid=true]:ring-red-200 disabled:bg-slate-100 disabled:text-slate-500'
+    : variant === 'mitra'
     ? 'w-full px-3 py-2.5 border border-slate-300 rounded-lg bg-white text-[13px] text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-200 disabled:bg-slate-100 disabled:text-slate-500'
     : 'w-full px-3.5 py-2.5 bg-surface-container-low border border-outline-variant/40 rounded-xl text-[13px] text-on-surface focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-60';
-  const labelClass = variant === 'mitra'
+  const labelClass = variant === 'public'
+    ? 'block text-[14px] font-semibold text-slate-800 mb-1.5'
+    : variant === 'mitra'
     ? 'block text-[13px] font-semibold text-slate-800 mb-1.5'
     : 'block text-[12px] font-semibold text-on-surface mb-1';
   const wrapperClass = variant === 'mitra' ? 'request-field' : 'min-w-0';
+  const requiredMark = required ? (variant === 'public' ? <span className="text-red-600" aria-hidden="true">*</span> : '*') : null;
 
   // Keep previously saved values visible if they are legacy names not in the API dataset.
   const cityExists = cities.some((item) => normalize(item.name) === normalize(city));
@@ -115,8 +127,10 @@ export const IndonesiaLocationFields: React.FC<IndonesiaLocationFieldsProps> = (
   return (
     <>
       <div className={wrapperClass}>
-        <label className={labelClass}>Provinsi {required ? '*' : ''}</label>
+        <label className={labelClass} htmlFor={idPrefix ? `${idPrefix}-provinsi` : undefined}>Provinsi {requiredMark}</label>
         <select
+          id={idPrefix ? `${idPrefix}-provinsi` : undefined}
+          aria-invalid={invalidProvince || undefined}
           required={required}
           value={province}
           disabled={loadingProvinces || provinces.length === 0}
@@ -132,8 +146,10 @@ export const IndonesiaLocationFields: React.FC<IndonesiaLocationFieldsProps> = (
         </select>
       </div>
       <div className={wrapperClass}>
-        <label className={labelClass}>Kota / Kabupaten {required ? '*' : ''}</label>
+        <label className={labelClass} htmlFor={idPrefix ? `${idPrefix}-kota` : undefined}>Kota / Kabupaten {requiredMark}</label>
         <select
+          id={idPrefix ? `${idPrefix}-kota` : undefined}
+          aria-invalid={invalidCity || undefined}
           required={required}
           value={city}
           disabled={!selectedProvince || loadingCities || cities.length === 0}

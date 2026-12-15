@@ -7,7 +7,7 @@ import {
   QuranCommunity
 } from '../types.ts';
 import { PartnerLogo } from './PartnerLogo.tsx';
-import { isEventVisibleToPublic, isEventFinished } from '../utils/eventVisibility.ts';
+import { isEventVisibleToPublic, isEventFinished, compareEventsByDate } from '../utils/eventVisibility.ts';
 import { VerifiedBadge } from './VerifiedBadge.tsx';
 import { EventDetailModal } from './EventDetailModal.tsx';
 import { isTPQMapId } from './TPQHomeSection.tsx';
@@ -166,6 +166,24 @@ export const PetaPersebaran: React.FC<PetaPersebaranProps> = ({
   const [currentPage, setCurrentPage] = useState(1);
   const EVENTS_PER_PAGE = 6;
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
+
+  // Realtime: kunci tanggal hari ini diperbarui otomatis (tiap 30 dtk & saat tab kembali aktif),
+  // sehingga status Buka/Sudah Selesai dan urutan kartu berubah sendiri tanpa refresh halaman.
+  const [todayKey, setTodayKey] = useState(() => new Date().toDateString());
+  useEffect(() => {
+    const tick = () => setTodayKey(prev => {
+      const next = new Date().toDateString();
+      return prev === next ? prev : next;
+    });
+    const timer = window.setInterval(tick, 30000);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const now = useMemo(() => new Date(), [todayKey]);
   const [activeEventModal, setActiveEventModal] = useState<TrainingProposal | null>(null);
 
   // Load latest disabilities directly from database API if not provided in props
@@ -336,8 +354,8 @@ export const PetaPersebaran: React.FC<PetaPersebaranProps> = ({
             cat.nama.toLowerCase().includes(sQ);
 
       return matchesCategory && matchesJenis && matchesProvince && matchesCity && matchesSearch;
-    });
-  }, [activeEvents, selectedCategory, selectedJenis, selectedProvince, selectedCity, searchQuery, activeMasterDisabilities]);
+    }).sort((a, b) => compareEventsByDate(a, b, now)); // sama seperti Katalog Pembelajaran: yang sudah lewat di belakang
+  }, [activeEvents, selectedCategory, selectedJenis, selectedProvince, selectedCity, searchQuery, activeMasterDisabilities, now]);
 
   // Pagination untuk daftar Event & Pendidikan (5 kartu per halaman).
   const totalPages = Math.max(1, Math.ceil(filteredEvents.length / EVENTS_PER_PAGE));
@@ -454,8 +472,8 @@ export const PetaPersebaran: React.FC<PetaPersebaranProps> = ({
             <span class="w-1.5 h-1.5 rounded-full" style="background-color: ${pinColor}"></span>
             <span>${cat.nama}</span>
           </span>
-          <span class="px-2 py-0.5 rounded-full ${isEventFinished(ev) ? 'bg-slate-700' : 'bg-[#006316]'} text-white text-[10px] font-bold">
-            ${isEventFinished(ev) ? 'Sudah Selesai' : 'Buka'}
+          <span class="px-2 py-0.5 rounded-full ${isEventFinished(ev, now) ? 'bg-slate-700' : 'bg-[#006316]'} text-white text-[10px] font-bold">
+            ${isEventFinished(ev, now) ? 'Sudah Selesai' : 'Buka'}
           </span>
         </div>
         <div class="font-extrabold text-[14px] text-slate-900 leading-snug mb-1">${ev.namaKegiatan}</div>
@@ -509,7 +527,7 @@ export const PetaPersebaran: React.FC<PetaPersebaranProps> = ({
       markersGroup.addLayer(marker);
     });
 
-  }, [filteredEvents, activeMasterDisabilities, onOpenEventDetail]);
+  }, [filteredEvents, activeMasterDisabilities, onOpenEventDetail, now]);
 
   const hasActiveFilter =
     selectedCategory !== 'all' ||
@@ -753,6 +771,8 @@ export const PetaPersebaran: React.FC<PetaPersebaranProps> = ({
                     key={ev.id}
                     onClick={() => handleSelectEventCard(ev)}
                     className={`p-4 rounded-2xl border transition-all cursor-pointer bg-white ${
+                      isEventFinished(ev, now) && !isSelected ? 'opacity-75' : ''
+                    } ${
                       isSelected
                         ? 'border-[#006316] shadow-md ring-2 ring-[#006316]/20'
                         : 'border-slate-200/90 hover:border-slate-300 hover:shadow-xs'
@@ -771,8 +791,8 @@ export const PetaPersebaran: React.FC<PetaPersebaranProps> = ({
                         <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: pinColor }} />
                         <span>{cat.nama}</span>
                       </span>
-                      <span className="px-2 py-0.5 rounded-full bg-[#006316] text-white text-[10px] font-bold">
-                        Buka
+                      <span className={`px-2 py-0.5 rounded-full ${isEventFinished(ev, now) ? 'bg-slate-700' : 'bg-[#006316]'} text-white text-[10px] font-bold`}>
+                        {isEventFinished(ev, now) ? 'Sudah Selesai' : 'Buka'}
                       </span>
                     </div>
 
