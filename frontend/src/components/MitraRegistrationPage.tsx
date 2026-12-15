@@ -175,7 +175,7 @@ export const MitraRegistrationPage: React.FC<MitraRegistrationPageProps> = ({ ap
   // Judul halaman & posisi awal
   useEffect(() => {
     const prevTitle = document.title;
-    document.title = `Daftar Menjadi Mitra • ${appSettings?.applicationName || 'Eventdisability'}`;
+    document.title = `Daftar Menjadi Mitra • ${appSettings?.applicationName || 'Quran Inklusif'}`;
     window.scrollTo({ top: 0 });
     return () => { document.title = prevTitle; };
   }, [appSettings?.applicationName]);
@@ -320,7 +320,7 @@ export const MitraRegistrationPage: React.FC<MitraRegistrationPageProps> = ({ ap
             <Icon name="user-plus" className="text-[16px]" /> Kemitraan
           </p>
           <h1 className="text-3xl sm:text-[42px] font-extrabold text-slate-900 tracking-tight leading-tight max-w-3xl">
-            Daftar Menjadi Mitra Eventdisability
+            Daftar Menjadi Mitra Quran Inklusif
           </h1>
           <p className="text-[16px] sm:text-[17px] text-slate-600 mt-4 max-w-2xl leading-relaxed">
             Bergabunglah bersama kami memperluas layanan Al-Qur’an Braille dan Isyarat serta menghadirkan kegiatan yang inklusif.
@@ -369,7 +369,7 @@ export const MitraRegistrationPage: React.FC<MitraRegistrationPageProps> = ({ ap
                   </span>
                   <div>
                     <h3 className="text-[17px] font-bold text-slate-900">Formulir Pendaftaran Mitra</h3>
-                    <p className="text-[13px] text-slate-500">Disediakan oleh Super Admin Eventdisability</p>
+                    <p className="text-[13px] text-slate-500">Disediakan oleh Super Admin Quran Inklusif</p>
                   </div>
                 </div>
 
@@ -445,12 +445,12 @@ export const MitraRegistrationPage: React.FC<MitraRegistrationPageProps> = ({ ap
               <h2 id="h-unggah" ref={successRef} tabIndex={-1} className="text-2xl sm:text-3xl font-extrabold text-slate-900 focus:outline-none">
                 Pengajuan Berhasil Dikirim!
               </h2>
-              <p className="text-[16px] text-slate-700 mt-3 font-semibold">Terima kasih telah mendaftar sebagai Mitra Eventdisability.</p>
+              <p className="text-[16px] text-slate-700 mt-3 font-semibold">Terima kasih telah mendaftar sebagai Mitra Quran Inklusif.</p>
               <p className="text-[15px] text-slate-600 mt-3 leading-relaxed max-w-xl mx-auto">
                 Dokumen pendaftaran Anda telah berhasil kami terima dan sedang menunggu proses verifikasi.
               </p>
               <p className="text-[15px] text-slate-600 mt-3 leading-relaxed max-w-xl mx-auto">
-                Mohon menunggu proses pemeriksaan selama 1–24 jam. Informasi hasil verifikasi akan disampaikan melalui email yang telah didaftarkan.
+                Mohon menunggu proses pemeriksaan  paling lambat 2 hari kerja. Informasi hasil verifikasi akan disampaikan melalui email yang telah didaftarkan.
               </p>
 
               <div className="mt-7 inline-flex items-center gap-2 rounded-full bg-amber-50 border border-amber-300 text-amber-900 font-bold text-[14px] px-4 py-2">
@@ -565,7 +565,7 @@ export const MitraRegistrationPage: React.FC<MitraRegistrationPageProps> = ({ ap
                   <div className="flex items-start gap-3">
                     <input id="mitra-pernyataan" type="checkbox" checked={accepted} onChange={(e) => { setAccepted(e.target.checked); if (e.target.checked) setErrors((p) => ({ ...p, accepted: undefined })); }} aria-required="true" aria-invalid={!!errors.accepted} aria-describedby={errors.accepted ? 'err-pernyataan' : undefined} className="mt-1 w-5 h-5 shrink-0 accent-[#006316] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#006316]" />
                     <label htmlFor="mitra-pernyataan" className="text-[14.5px] text-slate-700 leading-relaxed cursor-pointer">
-                      Saya menyatakan bahwa seluruh data dan dokumen yang saya sampaikan adalah benar, serta bersedia mengikuti ketentuan Eventdisability.
+                      Saya menyatakan bahwa seluruh data dan dokumen yang saya sampaikan adalah benar, serta bersedia mengikuti ketentuan Quran Inklusif.
                     </label>
                   </div>
                   {errors.accepted && <p id="err-pernyataan" role="alert" className="text-[13px] text-red-700 mt-1.5 ml-8">{errors.accepted}</p>}
@@ -597,7 +597,7 @@ export const MitraRegistrationPage: React.FC<MitraRegistrationPageProps> = ({ ap
 
       <footer className="w-full text-white py-8 border-t border-white/10" style={{ backgroundColor: '#162033' }}>
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-[13px] text-slate-300">
-          <p>© {new Date().getFullYear()} {appSettings?.applicationName || 'Eventdisability'}. {appSettings?.institutionSubtitle || ''}</p>
+          <p>© {new Date().getFullYear()} {appSettings?.applicationName || 'Quran Inklusif'}. {appSettings?.institutionSubtitle || ''}</p>
           <a href="#kontak-kami" className={`font-semibold text-white hover:underline rounded ${focusRing}`}>Butuh bantuan? Hubungi kami</a>
         </div>
       </footer>

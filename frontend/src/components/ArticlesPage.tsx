@@ -290,7 +290,7 @@ export const ArticlesPage: React.FC<ArticlesPageProps> = ({ slug, jenis = null, 
             {/* Sidebar: artikel terkait */}
             <aside className="lg:sticky lg:top-24 self-start">
               <h2 className="text-[15px] font-extrabold text-slate-900 pb-2 mb-4 border-b-2 border-[#006316] inline-block">
-                {id ? 'Artikel Lainnya' : 'More Articles'}
+                {id ? 'Materi Lainnya' : 'More Articles'}
               </h2>
               <ul className="divide-y divide-slate-200">
                 {allArticles.filter(a => a.slug !== article.slug).slice(0, 5).map(a => (
@@ -330,7 +330,7 @@ export const ArticlesPage: React.FC<ArticlesPageProps> = ({ slug, jenis = null, 
               {bagian !== 'kosa-isyarat' && (
                 <p className="text-[14px] text-slate-500 mt-3">
                   {id
-                    ? `Menampilkan ${Math.min(limit, visible.length)} dari ${visible.length} artikel`
+                    ? `Menampilkan ${Math.min(limit, visible.length)} dari ${visible.length} Materi`
                     : `Showing ${Math.min(limit, visible.length)} of ${visible.length} articles`}
                 </p>
               )}
