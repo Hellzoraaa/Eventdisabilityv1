@@ -1484,6 +1484,32 @@ const DEFAULT_APP_SETTINGS: ApplicationSettings = {
   updatedBy: 'Super Administrator',
 };
 
+// Membersihkan daftar FAQ; undefined berarti belum pernah diatur (frontend memakai FAQ bawaan).
+function sanitizeFaqItems(input: unknown) {
+  if (!Array.isArray(input)) return undefined;
+  const text = (value: unknown, max: number) => String(value ?? '').trim().slice(0, max);
+  return input.slice(0, 20)
+    .map((item: any, index) => ({
+      id: text(item?.id, 60) || `faq-${index + 1}`,
+      icon: text(item?.icon, 40) || 'help',
+      question: text(item?.question, 300),
+      answer: text(item?.answer, 2000),
+      questionEn: text(item?.questionEn, 300),
+      answerEn: text(item?.answerEn, 2000),
+      showMitraLink: item?.showMitraLink === true,
+    }))
+    .filter((item) => item.question && item.answer);
+}
+
+function parseFaqItems(value: unknown) {
+  if (!value) return undefined;
+  try {
+    return sanitizeFaqItems(JSON.parse(String(value)));
+  } catch {
+    return undefined;
+  }
+}
+
 function mapDbAppSettings(row: any): ApplicationSettings {
   return {
     applicationName: row.application_name ?? DEFAULT_APP_SETTINGS.applicationName,
@@ -1505,6 +1531,7 @@ function mapDbAppSettings(row: any): ApplicationSettings {
     aboutDescription: row.about_description || DEFAULT_APP_SETTINGS.aboutDescription,
     visiText: row.visi_text || DEFAULT_APP_SETTINGS.visiText,
     misiText: row.misi_text || DEFAULT_APP_SETTINGS.misiText,
+    faqItems: parseFaqItems(row.faq_items),
     updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : DEFAULT_APP_SETTINGS.updatedAt,
     updatedBy: row.updated_by ?? DEFAULT_APP_SETTINGS.updatedBy,
   };
@@ -1520,6 +1547,7 @@ async function ensureAppSettingsTextColumns(pool: any) {
     ['about_description', 'text'],
     ['visi_text', 'text'],
     ['misi_text', 'text'],
+    ['faq_items', 'longtext'],
   ];
   for (const [name, type] of columns) {
     const [found] = await pool.query(
@@ -1542,7 +1570,7 @@ app.get('/api/app-settings', async (req, res) => {
               accent_color, public_role_label, institution_subtitle, logo_size,
               header_bg_image, header_bg_overlay, logo_container_bg, updated_by, updated_at,
               hero_title_line1, hero_title_line2, about_heading, about_description,
-              visi_text, misi_text
+              visi_text, misi_text, faq_items
        FROM application_settings WHERE setting_key='global_config' LIMIT 1`
     );
     const settings = Array.isArray(rows) && rows.length ? mapDbAppSettings(rows[0]) : DEFAULT_APP_SETTINGS;
@@ -1582,6 +1610,7 @@ app.post('/api/app-settings', async (req, res) => {
       String(body.aboutDescription ?? '').trim().slice(0, 4000) || null,
       String(body.visiText ?? '').trim().slice(0, 2000) || null,
       String(body.misiText ?? '').trim().slice(0, 6000) || null,
+      Array.isArray(body.faqItems) ? JSON.stringify(sanitizeFaqItems(body.faqItems)) : null,
     ];
 
     await pool.query(
@@ -1589,8 +1618,8 @@ app.post('/api/app-settings', async (req, res) => {
         (setting_key, application_name, logo, favicon, topbar_color, primary_color, secondary_color,
          accent_color, public_role_label, institution_subtitle, logo_size, header_bg_image,
          header_bg_overlay, logo_container_bg, updated_by,
-         hero_title_line1, hero_title_line2, about_heading, about_description, visi_text, misi_text)
-       VALUES ('global_config', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         hero_title_line1, hero_title_line2, about_heading, about_description, visi_text, misi_text, faq_items)
+       VALUES ('global_config', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE
         application_name=VALUES(application_name), logo=VALUES(logo), favicon=VALUES(favicon),
         topbar_color=VALUES(topbar_color), primary_color=VALUES(primary_color),
@@ -1602,6 +1631,7 @@ app.post('/api/app-settings', async (req, res) => {
         hero_title_line1=VALUES(hero_title_line1), hero_title_line2=VALUES(hero_title_line2),
         about_heading=VALUES(about_heading), about_description=VALUES(about_description),
         visi_text=VALUES(visi_text), misi_text=VALUES(misi_text),
+        faq_items=COALESCE(VALUES(faq_items), faq_items),
         updated_at=CURRENT_TIMESTAMP`,
       values
     );
@@ -1611,7 +1641,7 @@ app.post('/api/app-settings', async (req, res) => {
               accent_color, public_role_label, institution_subtitle, logo_size,
               header_bg_image, header_bg_overlay, logo_container_bg, updated_by, updated_at,
               hero_title_line1, hero_title_line2, about_heading, about_description,
-              visi_text, misi_text
+              visi_text, misi_text, faq_items
        FROM application_settings WHERE setting_key='global_config' LIMIT 1`
     );
     const settings = Array.isArray(rows) && rows.length ? mapDbAppSettings(rows[0]) : DEFAULT_APP_SETTINGS;
@@ -4207,6 +4237,15 @@ async function ensureArticleTables() {
   if (!Number((coverCol as any[])[0]?.total)) {
     await pool.query('ALTER TABLE articles ADD COLUMN cover_image MEDIUMTEXT NULL AFTER content');
   }
+  // Nomor urut tampil di daftar materi publik (diatur Super Admin). NULL = belum diberi nomor, tampil setelah yang bernomor.
+  const [orderCol] = await pool.query(
+    `SELECT COUNT(*) AS total FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'articles' AND COLUMN_NAME = 'display_order'`
+  );
+  if (!Number((orderCol as any[])[0]?.total)) {
+    await pool.query('ALTER TABLE articles ADD COLUMN display_order INT NULL AFTER status');
+    await pool.query('ALTER TABLE articles ADD KEY idx_articles_display_order (display_order)');
+  }
   await pool.query(`CREATE TABLE IF NOT EXISTS article_settings (
     setting_key VARCHAR(50) NOT NULL,
     setting_value JSON NOT NULL,
@@ -4245,6 +4284,7 @@ function mapDbArticle(row: any) {
     content: row.content ?? '',
     coverImage: row.cover_image ?? '',
     status: row.status === 'published' ? 'published' : 'draft',
+    displayOrder: row.display_order === null || row.display_order === undefined ? null : Number(row.display_order),
     createdAt: row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString(),
     updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : new Date().toISOString(),
     publishedAt: row.published_at ? new Date(row.published_at).toISOString() : null,
@@ -4269,7 +4309,10 @@ function normalizeArticleInput(body: any) {
   const content = sanitizeArticleHtml(body?.content);
   const status = body?.status === 'published' ? 'published' : 'draft';
   const coverImage = String(body?.coverImage ?? '').trim();
-  return { title, category, excerpt, content, status, coverImage };
+  const rawOrder = body?.displayOrder;
+  const parsedOrder = rawOrder === null || rawOrder === undefined || rawOrder === '' ? NaN : Math.floor(Number(rawOrder));
+  const displayOrder = Number.isFinite(parsedOrder) && parsedOrder >= 1 && parsedOrder <= 9999 ? parsedOrder : null;
+  return { title, category, excerpt, content, status, coverImage, displayOrder };
 }
 
 // Foto sampul: tautan http(s) atau gambar hasil unggahan (data URL png/jpg/webp/gif), maks ~2 MB.
@@ -4283,16 +4326,24 @@ function validateArticleCover(coverImage: string): string | null {
   return null;
 }
 
+// Jika nomor urut yang dipilih sudah dipakai artikel lain, artikel lama bernomor >= itu digeser +1 (disisipkan).
+async function makeRoomForArticleOrder(pool: any, order: number | null, exceptId: string) {
+  if (order === null) return;
+  const [taken] = await pool.query('SELECT id FROM articles WHERE display_order = ? AND id <> ? LIMIT 1', [order, exceptId]);
+  if (!(taken as any[]).length) return;
+  await pool.query('UPDATE articles SET display_order = display_order + 1 WHERE display_order >= ? AND id <> ?', [order, exceptId]);
+}
+
 // Endpoint publik: hanya artikel yang benar-benar berstatus published.
 app.get('/api/articles', async (req, res) => {
   try {
     const pool = await getPool();
     const category = String(req.query.category ?? '').trim();
     const [rows] = await pool.query(
-      `SELECT id, title, category, excerpt, content, cover_image, status, created_at, updated_at, published_at
+      `SELECT id, title, category, excerpt, content, cover_image, status, display_order, created_at, updated_at, published_at
          FROM articles
         WHERE status = 'published' AND (? = '' OR category = ?)
-        ORDER BY COALESCE(published_at, updated_at) DESC`,
+        ORDER BY (display_order IS NULL) ASC, display_order ASC, COALESCE(published_at, updated_at) DESC`,
       [category, category]
     );
     return res.json({ articles: (rows as any[]).map(mapDbArticle) });
@@ -4308,8 +4359,8 @@ app.get('/api/admin/articles', async (req, res) => {
     const user = await requireSuperadminOnly(req, res); if (!user) return;
     const pool = await getPool();
     const [rows] = await pool.query(
-      `SELECT id, title, category, excerpt, content, cover_image, status, created_at, updated_at, published_at
-         FROM articles ORDER BY updated_at DESC`
+      `SELECT id, title, category, excerpt, content, cover_image, status, display_order, created_at, updated_at, published_at
+         FROM articles ORDER BY (display_order IS NULL) ASC, display_order ASC, updated_at DESC`
     );
     return res.json({ articles: (rows as any[]).map(mapDbArticle) });
   } catch (error) {
@@ -4329,10 +4380,11 @@ app.post('/api/admin/articles', async (req, res) => {
     if (coverError) return res.status(400).json({ error: coverError });
     const id = crypto.randomUUID();
     const pool = await getPool();
+    await makeRoomForArticleOrder(pool, article.displayOrder, id);
     await pool.query(
-      `INSERT INTO articles (id, title, category, excerpt, content, cover_image, status, created_by, published_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)` ,
-      [id, article.title, article.category, article.excerpt, article.content, article.coverImage || null, article.status, user.id, article.status === 'published' ? new Date() : null]
+      `INSERT INTO articles (id, title, category, excerpt, content, cover_image, status, display_order, created_by, published_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)` ,
+      [id, article.title, article.category, article.excerpt, article.content, article.coverImage || null, article.status, article.displayOrder, user.id, article.status === 'published' ? new Date() : null]
     );
     const [rows] = await pool.query('SELECT * FROM articles WHERE id = ? LIMIT 1', [id]);
     return res.status(201).json({ article: mapDbArticle((rows as any[])[0]) });
@@ -4354,11 +4406,12 @@ app.put('/api/admin/articles/:id', async (req, res) => {
     if (coverError) return res.status(400).json({ error: coverError });
     const [before] = await pool.query('SELECT id, published_at FROM articles WHERE id = ? LIMIT 1', [req.params.id]);
     if (!(before as any[]).length) return res.status(404).json({ error: 'Artikel tidak ditemukan.' });
+    await makeRoomForArticleOrder(pool, article.displayOrder, req.params.id);
     await pool.query(
-      `UPDATE articles SET title = ?, category = ?, excerpt = ?, content = ?, cover_image = ?, status = ?,
+      `UPDATE articles SET title = ?, category = ?, excerpt = ?, content = ?, cover_image = ?, status = ?, display_order = ?,
        published_at = CASE WHEN ? = 'published' THEN COALESCE(published_at, CURRENT_TIMESTAMP) ELSE NULL END
        WHERE id = ?`,
-      [article.title, article.category, article.excerpt, article.content, article.coverImage || null, article.status, article.status, req.params.id]
+      [article.title, article.category, article.excerpt, article.content, article.coverImage || null, article.status, article.displayOrder, article.status, req.params.id]
     );
     const [rows] = await pool.query('SELECT * FROM articles WHERE id = ? LIMIT 1', [req.params.id]);
     return res.json({ article: mapDbArticle((rows as any[])[0]) });

@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { DEFAULT_FAQ_ITEMS } from '../utils/faq.ts';
 import { Icon } from './Icon.tsx';
 import { TrainingProposal, Participant, QuranCommunity, DisabilityMaster, EventCategory, User, ApplicationSettings, TPQProgram } from '../types.ts';
 import { QuranEmblemLogo } from './QuranEmblemLogo.tsx';
@@ -399,6 +400,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
   const contactStartedAt = useRef<number>(Date.now());
   const [contactTicketId, setContactTicketId] = useState('');
   const [copiedContactItem, setCopiedContactItem] = useState<string | null>(null);
+  const faqItems = appSettings?.faqItems ?? DEFAULT_FAQ_ITEMS;
   const [activeContactFaq, setActiveContactFaq] = useState<number | null>(null);
 
   // Halaman Artikel (#artikel, #artikel/braille, #artikel/isyarat/kosa-isyarat, #artikel/<slug>)
@@ -1679,7 +1681,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
             <StatCard
               className="sm:col-span-2"
               value={activeEvents.length}
-              label="Event Terdaftar"
+              label="Kegiatan Terdaftar"
             />
             <StatCard
               className="sm:col-span-2"
@@ -1689,7 +1691,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
             <StatCard
               className="sm:col-span-2"
               value={cakupanProvinsiPeta}
-              label="Cakupan Provinsi Event & Pembelajaran"
+              label="Cakupan Provinsi Kegiatan & Pembelajaran"
             />
             <StatCard
               className="sm:col-span-2"
@@ -2279,6 +2281,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
         )}
       </section>
       {/* 3. Bottom Accordion: Frequently Asked Questions (FAQ) */}
+      {faqItems.length > 0 && (
         <div className="mt-12 pt-12 border-t border-slate-200/80">
           <div className="text-center max-w-2xl mx-auto mb-8">
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-100 text-slate-700 text-[11px] font-bold uppercase tracking-wider mb-2">
@@ -2295,46 +2298,11 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-w-5xl mx-auto">
-            {[
-              {
-                q: currentLang === 'id'
-                  ? 'Apakah seluruh pelatihan Al-Quran di platform ini gratis?'
-                  : 'Are all Quran training programs on this platform free?',
-                a: currentLang === 'id'
-                  ? 'Ya! Seluruh kegiatan pelatihan yang terdaftar dari Mitra resmi di platform ini 100% Gratis dan tidak dipungut biaya bagi peserta disabilitas yang memenuhi syarat.'
-                  : 'Yes! All disability-inclusive Quran training programs hosted by verified partners are 100% free of charge.',
-                icon: 'volunteer_activism',
-              },
-              {
-                q: currentLang === 'id'
-                  ? 'Bagaimana jika peserta memerlukan Juru Bahasa Isyarat (JBI) atau Al-Quran Braille?'
-                  : 'How can participants request sign language (JBI) or Braille materials?',
-                a: currentLang === 'id'
-                  ? 'Setiap form pendaftaran event menyediakan opsi checklist fasilitas (JBI BISINDO, Modul Braille, Akses Kursi Roda). Mitra kami akan menyiapkan fasilitas dan relawan pendamping sesuai pilihan Anda.'
-                  : 'Each event form has accessibility checkboxes (BISINDO, Braille, Wheelchair). Partners will prepare materials and volunteers accordingly.',
-                icon: 'sign_language',
-              },
-              {
-                q: currentLang === 'id'
-                  ? 'Bagaimana yayasan / rumah Qur\'an kami mendaftar sebagai Mitra Penyelenggara?'
-                  : 'How can our organization register as an Event Organizer Partner?',
-                a: (
-                  <>
-                    {currentLang === 'id'
-                      ? 'Buka halaman pendaftaran Mitra, unduh formulir, isi, lalu unggah kembali. Setelah diverifikasi Admin (1–24 jam), hasilnya dikirim melalui email dan Anda dapat mempublikasikan kegiatan pelatihan. '
-                      : 'Open the partner registration page, download the form, fill it in, and upload it back. Once verified by an Admin (1–24 hours), the result is sent by email and you can publish events. '}
-                    <a href={MITRA_REGISTRATION_HASH} className="font-bold text-[#006316] underline">
-                      {currentLang === 'id' ? 'Daftar Menjadi Mitra' : 'Register as a Partner'}
-                    </a>
-                  </>
-                ),
-                icon: 'domain_add',
-              },
-            ].map((faq, idx) => {
+            {faqItems.map((faq, idx) => {
               const isOpen = activeContactFaq === idx;
               return (
                 <div
-                  key={idx}
+                  key={faq.id}
                   className={`border rounded-2xl transition-all overflow-hidden ${isOpen
                     ? 'bg-emerald-50/50 border-emerald-300/80 shadow-xs'
                     : 'bg-white border-slate-200 hover:border-slate-300'
@@ -2349,14 +2317,22 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                     <div className="flex items-start gap-2.5">
                       <Icon name={faq.icon} className="text-[#006316] text-[20px] shrink-0 mt-0.5" />
                       <span className="text-[13.5px] font-bold text-slate-800 leading-snug">
-                        {faq.q}
+                        {(currentLang === 'en' && faq.questionEn) || faq.question}
                       </span>
                     </div>
                     <Icon name={isOpen ? 'expand_less' : 'expand_more'} className="text-slate-400 text-[20px] shrink-0 transition-transform" />
                   </button>
                   {isOpen && (
-                    <div className="px-4 pb-4 pt-1 text-[13px] text-slate-600 leading-relaxed border-t border-emerald-100/80">
-                      {faq.a}
+                    <div className="px-4 pb-4 pt-1 text-[13px] text-slate-600 leading-relaxed whitespace-pre-line border-t border-emerald-100/80">
+                      {(currentLang === 'en' && faq.answerEn) || faq.answer}
+                      {faq.showMitraLink && (
+                        <>
+                          {' '}
+                          <a href={MITRA_REGISTRATION_HASH} className="font-bold text-[#006316] underline">
+                            {currentLang === 'id' ? 'Daftar Menjadi Mitra' : 'Register as a Partner'}
+                          </a>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
@@ -2364,8 +2340,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
             })}
           </div>
         </div>
-      
-      
+      )}
 
       {/* 8. SECTION: HUBUNGI TIM DISABILITY EVENT (PROFESSIONAL, CLEAN & ACCESSIBLE) */}
       <section id="kontak-kami" className="relative py-16 sm:py-24 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full border-t border-slate-200/80 scroll-mt-12">
@@ -2912,7 +2887,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                   return (
                     <div>
                       <h4 className="text-[12px] font-bold text-slate-900 uppercase tracking-wider mb-2">
-                        Event Pelatihan Tersedia ({activeEventsForThisMitra.length})
+                        Keegiatan Tersedia ({activeEventsForThisMitra.length})
                       </h4>
                       <div className="space-y-2">
                         {activeEventsForThisMitra.map(ev => (

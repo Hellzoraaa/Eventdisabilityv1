@@ -9,6 +9,7 @@ import {
   readFileAsBase64, fontTagsToInlineStyle, type UploadedFont,
 } from '../utils/articleFonts.ts';
 import { sanitizePastedHtml } from '../utils/richText.ts';
+import { ArticleRuler } from './ArticleRuler.tsx';
 
 type ArticleStatus = 'draft' | 'published';
 
@@ -20,6 +21,8 @@ type Article = {
   content: string;
   coverImage?: string;
   status: ArticleStatus;
+  /** Nomor urut di daftar materi publik (1 = paling atas). null = belum diberi nomor. */
+  displayOrder?: number | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -166,6 +169,7 @@ export const ArticleManagement: React.FC = () => {
   const [category, setCategory] = useState(DEFAULT_CATEGORIES[0]);
   const [excerpt, setExcerpt] = useState('');
   const [coverImage, setCoverImage] = useState('');
+  const [displayOrder, setDisplayOrder] = useState('');
   const [coverBusy, setCoverBusy] = useState(false);
   const coverInputRef = useRef<HTMLInputElement>(null);
   const inlineImageInputRef = useRef<HTMLInputElement>(null);
@@ -263,6 +267,16 @@ export const ArticleManagement: React.FC = () => {
     }
   };
 
+  // Muat ulang daftar artikel saja (nomor urut artikel lain bisa bergeser setelah penyimpanan).
+  const refreshArticles = async () => {
+    try {
+      const data = await apiRequest('/admin/articles');
+      if (Array.isArray(data.articles)) setArticles(data.articles);
+    } catch {
+      /* daftar lama tetap dipakai */
+    }
+  };
+
   useEffect(() => {
     void loadFromApi();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -317,7 +331,13 @@ export const ArticleManagement: React.FC = () => {
 
         return matchesFilter && matchesSearch;
       })
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      .sort((a, b) => {
+        // Bernomor lebih dulu (kecil -> besar), sisanya terbaru di atas.
+        const ao = a.displayOrder ?? Infinity;
+        const bo = b.displayOrder ?? Infinity;
+        if (ao !== bo) return ao < bo ? -1 : 1;
+        return b.updatedAt.localeCompare(a.updatedAt);
+      });
   }, [articles, filter, search]);
 
   /* ------------------------------------------------------------------ */
@@ -330,6 +350,7 @@ export const ArticleManagement: React.FC = () => {
     setCategory(categories[0] || 'Umum');
     setExcerpt('');
     setCoverImage('');
+    setDisplayOrder('');
     if (coverInputRef.current) coverInputRef.current.value = '';
     setFont(fonts.includes('Arial') ? 'Arial' : fonts[0] || 'Arial');
     setFontSize(16);
@@ -348,6 +369,7 @@ export const ArticleManagement: React.FC = () => {
     setCategory(article.category);
     setExcerpt(article.excerpt);
     setCoverImage(article.coverImage || '');
+    setDisplayOrder(article.displayOrder ? String(article.displayOrder) : '');
     if (coverInputRef.current) coverInputRef.current.value = '';
     setPreview(false);
     setMessage(null);
@@ -827,6 +849,13 @@ export const ArticleManagement: React.FC = () => {
       return;
     }
 
+    const orderText = displayOrder.trim();
+    const orderNumber = orderText === '' ? null : Number(orderText);
+    if (orderNumber !== null && (!Number.isInteger(orderNumber) || orderNumber < 1 || orderNumber > 9999)) {
+      setMessage({ type: 'error', text: 'Nomor urut harus berupa bilangan bulat 1 atau lebih.' });
+      return;
+    }
+
     const existing = articles.find((item) => item.id === selectedId);
     const now = new Date().toISOString();
 
@@ -838,6 +867,7 @@ export const ArticleManagement: React.FC = () => {
       content,
       coverImage,
       status,
+      displayOrder: orderNumber,
       createdAt: existing?.createdAt || now,
       updatedAt: now,
     };
@@ -865,6 +895,8 @@ export const ArticleManagement: React.FC = () => {
       );
 
       setSelectedId(saved.id);
+      setDisplayOrder(saved.displayOrder ? String(saved.displayOrder) : '');
+      void refreshArticles();
       setMessage({
         type: 'success',
         text:
@@ -1252,6 +1284,14 @@ export const ArticleManagement: React.FC = () => {
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="truncate text-sm font-medium text-slate-900">
+                        <span
+                          className={`mr-1.5 inline-block min-w-[2.25rem] rounded px-1.5 py-0.5 text-center text-xs font-semibold ${
+                            article.displayOrder ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-500'
+                          }`}
+                          title="Nomor urut di daftar materi publik"
+                        >
+                          {article.displayOrder ? `No. ${article.displayOrder}` : 'No. –'}
+                        </span>
                         {article.title}
                       </p>
                       <p className="text-xs text-slate-600">
@@ -1383,6 +1423,25 @@ export const ArticleManagement: React.FC = () => {
             </div>
           </div>
 
+          <div className="max-w-xs">
+            <label htmlFor="article-order" className="mb-1 block text-sm font-medium text-slate-800">
+              Nomor 
+            </label>
+            <input
+              id="article-order"
+              type="number"
+              min={1}
+              max={9999}
+              step={1}
+              inputMode="numeric"
+              value={displayOrder}
+              onChange={(event) => setDisplayOrder(event.target.value)}
+              placeholder="Contoh: 1"
+              aria-describedby="article-order-help"
+              className={inputClass}
+            />
+          </div>
+
           {/* Foto sampul */}
           <div>
             <span id="cover-label" className="mb-1 block text-sm font-medium text-slate-800">
@@ -1454,13 +1513,12 @@ export const ArticleManagement: React.FC = () => {
             aria-hidden="true"
           />
 
-          {/* Toolbar */}
+          {/* Toolbar + penggaris: dibekukan bersama saat halaman digulir */}
+          <div className={`sticky top-2 z-40 rounded-md border border-slate-200 bg-slate-50 shadow-sm ${preview ? 'hidden' : ''}`}>
           <div
             role="toolbar"
             aria-label="Format teks"
-            className={`sticky top-2 z-40 flex flex-wrap items-center gap-1 rounded-md border border-slate-200 bg-slate-50 p-1.5 shadow-sm ${
-              preview ? 'hidden' : ''
-            }`}
+            className="flex flex-wrap items-center gap-1 border-b border-slate-200 p-1.5"
           >
             <Type aria-hidden="true" className="mx-1 h-4 w-4 text-slate-500" />
 
@@ -1526,6 +1584,8 @@ export const ArticleManagement: React.FC = () => {
                 <Icon aria-hidden="true" className="h-4 w-4" />
               </button>
             ))}
+          </div>
+          <ArticleRuler editorRef={editorRef} />
           </div>
 
           {tableContext && !preview && (

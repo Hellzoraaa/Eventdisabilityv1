@@ -35,6 +35,9 @@ function cleanStyle(raw: string): string {
       case 'color': if (COLOR_RE.test(value)) out.push(`color: ${value}`); break;
       case 'background-color': if (COLOR_RE.test(value)) out.push(`background-color: ${value}`); break;
       case 'text-align': if (/^(left|right|center|justify)$/i.test(value)) out.push(`text-align: ${value.toLowerCase()}`); break;
+      // Indentasi dari penggaris editor artikel / Word.
+      case 'margin-left': case 'margin-right': case 'text-indent':
+        if (/^-?\d{1,3}(\.\d+)?(px|pt|cm)$/i.test(value)) out.push(`${prop}: ${value}`); break;
       case 'border': case 'border-top': case 'border-right': case 'border-bottom': case 'border-left':
         if (/^(0|none|(?:\d+(?:\.\d+)?)(?:px|pt|em|rem)\s+(?:solid|dashed|dotted|double)\s+(?:#[0-9a-f]{3,8}|[a-z]{3,20}))$/i.test(value)) out.push(`${prop}: ${value}`); break;
       case 'border-collapse': if (/^(collapse|separate)$/i.test(value)) out.push(`border-collapse: ${value}`); break;

@@ -114,6 +114,7 @@ CREATE TABLE IF NOT EXISTS `application_settings` (
   `about_description` text COLLATE utf8mb4_unicode_ci,
   `visi_text` text COLLATE utf8mb4_unicode_ci,
   `misi_text` text COLLATE utf8mb4_unicode_ci,
+  `faq_items` longtext COLLATE utf8mb4_unicode_ci,
   `updated_by` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT 'Super Administrator',
   `updated_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
@@ -353,6 +354,7 @@ CALL sp_add_column_if_missing('system_logs', 'user_organization', 'VARCHAR(255) 
 
 -- application_settings / quran_communities (untuk database yang lebih lama)
 CALL sp_add_column_if_missing('application_settings', 'about_bg_image', 'LONGTEXT NULL AFTER `header_bg_image`');
+CALL sp_add_column_if_missing('application_settings', 'faq_items', 'LONGTEXT NULL');
 CALL sp_add_column_if_missing('quran_communities',    'logo',           'LONGTEXT NULL AFTER `nama_lembaga`');
 
 DROP PROCEDURE IF EXISTS `sp_add_column_if_missing`;

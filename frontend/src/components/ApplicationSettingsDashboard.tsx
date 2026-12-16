@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 
 import type { ApplicationSettings, User } from '../types.ts';
+import { DEFAULT_FAQ_ITEMS } from '../utils/faq.ts';
+import { FaqSettingsSection } from './FaqSettingsSection.tsx';
 
 interface ApplicationSettingsDashboardProps {
   currentUser?: User | null;
@@ -40,6 +42,7 @@ const DEFAULT_SETTINGS: ApplicationSettings = {
     "Mendorong Pemetaan Akses Pembelajaran Al-Qur'an yang Inklusif Melalui Kolaborasi, Integrasi Data, dan Penguatan Ekosistem Pembelajaran Bagi Semua Kalangan.",
   visiText: '',
   misiText: '',
+  faqItems: DEFAULT_FAQ_ITEMS,
 };
 
 const DEFAULT_VISI_TEXT =
@@ -234,6 +237,8 @@ const normalizeSettings = (
     visiText: settings?.visiText || DEFAULT_VISI_TEXT,
 
     misiText: settings?.misiText || DEFAULT_MISI_TEXT,
+
+    faqItems: settings?.faqItems ?? DEFAULT_FAQ_ITEMS,
   };
 };
 
@@ -465,6 +470,15 @@ const ApplicationSettingsDashboard: React.FC<
       setError('');
       setSuccessMessage('');
 
+      const incomplete = (formData.faqItems || []).findIndex(
+        (item) => !item.question.trim() || !item.answer.trim(),
+      );
+
+      if (incomplete >= 0) {
+        setError(`FAQ nomor ${incomplete + 1}: pertanyaan dan jawaban wajib diisi.`);
+        return;
+      }
+
       const payload: ApplicationSettings = {
         applicationName:
           formData.applicationName.trim() ||
@@ -528,6 +542,8 @@ const ApplicationSettingsDashboard: React.FC<
         visiText: formData.visiText?.trim() || DEFAULT_VISI_TEXT,
 
         misiText: formData.misiText?.trim() || DEFAULT_MISI_TEXT,
+
+        faqItems: formData.faqItems,
 
         updatedAt: new Date().toISOString(),
 
@@ -1708,6 +1724,15 @@ const ApplicationSettingsDashboard: React.FC<
             </div>
           </div>
         </section>
+
+        {/* ==================================================== */}
+        {/* FAQ */}
+        {/* ==================================================== */}
+
+        <FaqSettingsSection
+          items={formData.faqItems || []}
+          onChange={(items) => updateField('faqItems', items)}
+        />
 
         {/* ==================================================== */}
         {/* LIVE SUMMARY */}

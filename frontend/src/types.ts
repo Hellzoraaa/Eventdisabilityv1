@@ -17,6 +17,18 @@ export interface User {
   isVerified?: boolean;
 }
 
+export interface FaqItem {
+  id: string;
+  icon: string;
+  question: string;
+  answer: string;
+  /** Opsional; bila kosong memakai teks Indonesia */
+  questionEn?: string;
+  answerEn?: string;
+  /** Tampilkan tautan "Daftar Menjadi Mitra" di bawah jawaban */
+  showMitraLink?: boolean;
+}
+
 export interface ApplicationSettings {
   applicationName: string;
   logo: string;
@@ -39,6 +51,8 @@ export interface ApplicationSettings {
   aboutDescription?: string;
   visiText?: string;
   misiText?: string;
+  /** FAQ halaman depan. Tidak diisi = FAQ bawaan; [] = bagian FAQ disembunyikan */
+  faqItems?: FaqItem[];
   updatedAt?: string;
   updatedBy?: string;
 }

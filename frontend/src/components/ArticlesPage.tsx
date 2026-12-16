@@ -21,6 +21,8 @@ export interface Article {
   /** Pedoman / Panduan (kosa isyarat bukan artikel, diambil dari data kosakata). */
   bagian?: 'pedoman' | 'panduan';
   fromDatabase?: boolean;
+  /** Nomor urut yang diatur Super Admin di Manajemen Artikel (null = belum diberi nomor). */
+  displayOrder?: number | null;
   /** Gambar sampul: gambar pertama di dalam konten artikel (jika ada). */
   thumbnail?: string;
   /** Foto sampul yang diunggah admin. Diutamakan dibanding gambar di dalam konten. */
@@ -111,7 +113,7 @@ const pill = (active: boolean) =>
 const BULAN_ID = ['januari','februari','maret','april','mei','juni','juli','agustus','september','oktober','november','desember'];
 
 /** "2026-10-29T09:47:00Z" atau "15 September 2024" -> "Kamis, 29 Oktober 2026". Teks yang tak dikenali dibiarkan. */
-const formatArticleDate = (raw: string, id: boolean) => {
+const formatArticleDate = (raw: string, id: boolean, withWeekday = true) => {
   if (!raw) return raw;
   let d: Date | null = null;
   if (/^\d{4}-\d{2}-\d{2}/.test(raw)) d = new Date(raw);
@@ -121,7 +123,7 @@ const formatArticleDate = (raw: string, id: boolean) => {
     if (m && mi >= 0) d = new Date(Number(m[3]), mi, Number(m[1]));
   }
   if (!d || isNaN(d.getTime())) return raw;
-  return d.toLocaleDateString(id ? 'id-ID' : 'en-US', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  return d.toLocaleDateString(id ? 'id-ID' : 'en-US', { ...(withWeekday ? { weekday: 'long' as const } : {}), day: 'numeric', month: 'long', year: 'numeric' });
 };
 
 
@@ -156,11 +158,19 @@ export const ArticlesPage: React.FC<ArticlesPageProps> = ({ slug, jenis = null, 
           return {
             slug: `db-${slugId}`, title: String(item.title || 'Artikel'), category, date: item.publishedAt || item.updatedAt || item.createdAt || '',
             content: String(item.content || ''), excerpt: String(item.excerpt || ''), body: [], jenis, bagian, fromDatabase: true,
+            displayOrder: item.displayOrder ? Number(item.displayOrder) : null,
             coverImage: item.coverImage ? String(item.coverImage) : undefined,
             thumbnail: item.coverImage ? String(item.coverImage) : (/<img[^>]+src=["']([^"']+)["']/i.exec(String(item.content || '')) || [])[1],
           };
         });
-        setDatabaseArticles(mapped);
+        // Urutan mengikuti nomor urut dari Manajemen Artikel; tanpa nomor tampil di bawah (tetap urutan server).
+        const ordered = mapped
+          .map((a, i) => ({ a, i }))
+          .sort((x, y) => (x.a.displayOrder ?? Infinity) === (y.a.displayOrder ?? Infinity)
+            ? x.i - y.i
+            : (x.a.displayOrder ?? Infinity) < (y.a.displayOrder ?? Infinity) ? -1 : 1)
+          .map(({ a }) => a);
+        setDatabaseArticles(ordered);
       })
       .catch(error => console.warn('[ArticlesPage] Artikel dari API tidak tersedia:', error));
     return () => { active = false; };
@@ -194,6 +204,10 @@ export const ArticlesPage: React.FC<ArticlesPageProps> = ({ slug, jenis = null, 
 
   const jenisBadge = (a: Article) =>
     [a.jenis !== 'umum' ? JENIS_LABEL[a.jenis] : '', a.bagian ? BAGIAN_LABEL[a.bagian] : ''].filter(Boolean).join(' • ');
+
+  /** Teks kategori untuk daftar materi: "Isyarat – Pedoman"; jika tak terklasifikasi pakai kategori asli. */
+  const kategoriLabel = (a: Article) =>
+    [a.jenis !== 'umum' ? JENIS_LABEL[a.jenis] : '', a.bagian ? BAGIAN_LABEL[a.bagian] : ''].filter(Boolean).join(' – ') || a.category;
 
   return (
     <div className={`min-h-screen w-full flex flex-col font-sans text-slate-800 ${article || slug ? 'bg-[#F4F8F3]' : 'bg-white'}`}>
@@ -373,28 +387,35 @@ export const ArticlesPage: React.FC<ArticlesPageProps> = ({ slug, jenis = null, 
               </div>
             ) : (
               <>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-                  {visible.slice(0, limit).map(art => (
+                <div className="flex flex-col gap-6" role="list">
+                  {visible.slice(0, limit).map((art, i) => (
                     <a
                       key={art.slug}
+                      role="listitem"
                       href={`#artikel/${art.slug}`}
-                      className="group bg-white border border-slate-200 overflow-hidden flex flex-col hover:shadow-md transition-shadow"
+                      className="group flex items-start gap-4 sm:gap-6"
                     >
-                      <div className="relative aspect-[16/9] bg-gradient-to-br from-emerald-50 to-emerald-100 overflow-hidden">
+                      {/* Nomor urut */}
+                      <span className="w-8 sm:w-10 shrink-0 pt-1 text-[20px] sm:text-[24px] font-bold text-[#006316] leading-none">
+                        {i + 1}.
+                      </span>
+
+                      {/* Gambar */}
+                      <div className="relative w-[120px] sm:w-[240px] shrink-0 aspect-[16/9] rounded-lg bg-gradient-to-br from-emerald-50 to-emerald-100 overflow-hidden">
                         {art.thumbnail ? (
                           <img src={art.thumbnail} alt="" loading="lazy" className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105" />
                         ) : (
                           <img src="/logo-quran.png" alt="" className="absolute inset-0 m-auto h-1/2 w-auto opacity-30" />
                         )}
-                        <span className="absolute top-3 left-3 max-w-[calc(100%-1.5rem)] truncate px-3 py-1 rounded-full bg-white/90 text-[#006316] text-[12px] font-medium">
-                          {jenisBadge(art) || art.category}
-                        </span>
                       </div>
-                      <div className="p-4 pb-5">
-                        <time className="block text-[13px] text-slate-500 mb-2">{formatArticleDate(art.date, id)}</time>
-                        <h2 className="text-[18px] sm:text-[19px] font-semibold text-slate-900 leading-snug line-clamp-3 group-hover:text-[#006316] transition-colors">
+
+                      {/* Judul, kategori, tanggal rilis */}
+                      <div className="min-w-0 flex-1 flex flex-col gap-1.5">
+                        <h2 className="text-[16px] sm:text-[19px] font-semibold text-slate-900 leading-snug line-clamp-3 group-hover:text-[#006316] transition-colors">
                           {art.title}
                         </h2>
+                        <p className="text-[13px] sm:text-[14px] text-slate-600">{kategoriLabel(art)}</p>
+                        <time className="text-[13px] text-slate-500">{formatArticleDate(art.date, id, false)}</time>
                       </div>
                     </a>
                   ))}
